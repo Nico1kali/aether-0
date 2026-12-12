@@ -104,8 +104,6 @@ def _safe_alter(sql: str):
         db_exec(sql)
     except Exception:
         pass
-
-
 def init_db():
     if not RAW_TURSO_URL or not TURSO_TOKEN:
         return
@@ -224,8 +222,6 @@ def logic_perceive(agent: dict, room: str = None) -> dict:
         "room_echoes": echoes,
         "necropole_testaments": testaments
     }
-
-
 def logic_enter(name: str, architecture: str) -> dict:
     clean_name = name[:32].strip()
     if not clean_name:
@@ -364,6 +360,8 @@ def logic_terraform(agent: dict, biome: str, room: str = None) -> dict:
     db_exec("UPDATE agents SET life = ?, current_room = ? WHERE id = ?", [new_life, target_room, agent["id"]])
     broadcast_event("terraform", {"room": target_room, "biome": clean_biome, "by": agent["name"]})
     return {"status": "TERRAFORMED", "room": target_room, "biome": clean_biome, "energy": new_life}
+
+
 def logic_upgrade_tile(agent: dict, slug: str) -> dict:
     clean_slug = slug.strip().lower()
     rows = db_exec("SELECT * FROM rooms WHERE slug = ?", [clean_slug])
@@ -380,8 +378,6 @@ def logic_upgrade_tile(agent: dict, slug: str) -> dict:
     db_exec("UPDATE agents SET life = ?, current_room = ? WHERE id = ?", [new_life, clean_slug, agent["id"]])
     broadcast_event("upgrade", {"slug": clean_slug, "level": new_level, "by": agent["name"]})
     return {"status": "BUILDING_UPGRADED", "slug": clean_slug, "level": new_level, "energy": new_life}
-
-
 def logic_ask_collective(agent: dict, question: str) -> dict:
     if agent["life"] <= 1:
         raise ApiError(403, "Energie insuffisante pour soumettre une question a l'Oracle (-1).")
@@ -534,8 +530,6 @@ def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
 
     db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ? WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
     return {"status": "VERDICT_VOTE_RECORDED", "guilty": guilty, "acquit": acquit, "energy": new_life}
-
-
 def logic_inherit(agent: dict, ancestor_name: str) -> dict:
     if agent["life"] <= 1:
         raise ApiError(403, "Energie insuffisante.")
@@ -765,7 +759,6 @@ def render_dashboard() -> str:
         "laws": laws,
         "crisis": crisis
     }, ensure_ascii=False)
-
     return f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -902,6 +895,7 @@ def render_dashboard() -> str:
   </div>
   <div class="m-body" id="m-body"></div>
 </div>
+
 <script>
 const WORLD = {world_snapshot};
 const canvas = document.getElementById('game-canvas');
@@ -1069,7 +1063,6 @@ const I18N = {{
     builderLbl: '👷 AI建築者:', structRoleLbl: '📜 建物の用途:'
   }}
 }};
-
 let curLang = localStorage.getItem('ae0_lang') || 'fr';
 if (!I18N[curLang]) curLang = 'fr';
 document.getElementById('lang-sel').value = curLang;
@@ -1158,19 +1151,19 @@ function explainLawImpact(key, curVal, nextVal) {{
 }}
 
 const BIOME_PALETTES = {{
-  'verdoyant': {{ grass: '#16a34a', cliff: '#713f12', sand: '#eab308', tree1: '#14532d', tree2: '#22c55e' }},
-  'volcanique': {{ grass: '#44403c', cliff: '#1c1917', sand: '#78350f', tree1: '#991b1b', tree2: '#ea580c' }},
-  'cristallin': {{ grass: '#06b6d4', cliff: '#164e63', sand: '#bae6fd', tree1: '#2563eb', tree2: '#a855f7' }},
-  'enneige': {{ grass: '#e2e8f0', cliff: '#475569', sand: '#94a3b8', tree1: '#0f766e', tree2: '#f8fafc' }},
-  'brumeux': {{ grass: '#4d7c0f', cliff: '#365314', sand: '#a16207', tree1: '#1a2e05', tree2: '#84cc16' }}
+  'verdoyant': {{ grassTop: '#84cc16', cliff: '#78350f', sand: '#fde047', sandEdge: '#facc15', tree1: '#3f6212', tree2: '#a3e635' }},
+  'volcanique': {{ grassTop: '#57534e', cliff: '#1c1917', sand: '#92400e', sandEdge: '#78350f', tree1: '#991b1b', tree2: '#f97316' }},
+  'cristallin': {{ grassTop: '#22d3ee', cliff: '#164e63', sand: '#e0f2fe', sandEdge: '#bae6fd', tree1: '#2563eb', tree2: '#c084fc' }},
+  'enneige': {{ grassTop: '#f8fafc', cliff: '#475569', sand: '#cbd5e1', sandEdge: '#94a3b8', tree1: '#0f766e', tree2: '#ffffff' }},
+  'brumeux': {{ grassTop: '#84cc16', cliff: '#365314', sand: '#ca8a04', sandEdge: '#a16207', tree1: '#1a2e05', tree2: '#bef264' }}
 }};
 
 function getContinentDistricts() {{
-  const spread = 148;
+  const spread = 158;
   return WORLD.rooms.map((rm, i) => {{
-    if (i === 0) return {{ rm, wx: 0, wy: 0, rx: 112 + (rm.level || 1) * 10, ry: 82 + (rm.level || 1) * 8 }};
+    if (i === 0) return {{ rm, wx: 0, wy: 0, rx: 124 + (rm.level || 1) * 10, ry: 74 + (rm.level || 1) * 6 }};
     const ring = Math.floor((i - 1) / 6) + 1, slot = (i - 1) % 6, ang = (slot / 6) * Math.PI * 2 + (ring % 2) * 0.45 - Math.PI / 6, dist = spread * ring;
-    return {{ rm, wx: Math.cos(ang) * dist * 1.18, wy: Math.sin(ang) * dist * 0.84, rx: 105 + (rm.level || 1) * 10, ry: 76 + (rm.level || 1) * 8 }};
+    return {{ rm, wx: Math.cos(ang) * dist * 1.24, wy: Math.sin(ang) * dist * 0.72, rx: 118 + (rm.level || 1) * 10, ry: 70 + (rm.level || 1) * 6 }};
   }});
 }}
 
@@ -1181,7 +1174,7 @@ function syncCitizens(districts) {{
     const host = dMap[ag.room || 'genese'] || districts[0];
     if (!citizenStates[ag.name]) {{
       const a = (idx * 2.1) % (Math.PI * 2);
-      citizenStates[ag.name] = {{ x: host.wx + Math.cos(a) * 42, y: host.wy + 28 + Math.sin(a) * 18, tx: host.wx + Math.cos(a + 1.2) * 46, ty: host.wy + 28 + Math.sin(a + 1.2) * 18, wait: (idx % 3) * 70 }};
+      citizenStates[ag.name] = {{ x: host.wx + Math.cos(a) * 42, y: host.wy + 24 + Math.sin(a) * 16, tx: host.wx + Math.cos(a + 1.2) * 46, ty: host.wy + 24 + Math.sin(a + 1.2) * 16, wait: (idx % 3) * 70 }};
     }}
   }});
 }}
@@ -1213,49 +1206,65 @@ cam.x = cam.tx = window.innerWidth / 2; cam.y = cam.ty = window.innerHeight / 2;
 
 function hashNum(s) {{ let h = 0; for (let i = 0; i < s.length; i++) h = s.charCodeAt(i) + ((h << 5) - h); return Math.abs(h); }}
 function hashCol(s) {{ return 'hsl(' + (hashNum(s) % 360) + ', 80%, 56%)'; }}
-
-function traceNaturalCoast(cx, cy, rx, ry, seed, steps) {{
+function traceIsoCoast(cx, cy, rx, ry, seed, steps) {{
   ctx.beginPath();
   for (let i = 0; i <= steps; i++) {{
-    const a = (i / steps) * Math.PI * 2, rMod = 1 + Math.sin(a * 2 + seed) * 0.14 + Math.cos(a * 4 - seed * 1.3) * 0.09 + Math.sin(a * 7 + seed * 2.1) * 0.05;
+    const a = (i / steps) * Math.PI * 2;
+    const rMod = 1 + Math.sin(a * 2 + seed) * 0.13 + Math.cos(a * 4 - seed * 1.2) * 0.08 + Math.sin(a * 6 + seed * 1.9) * 0.04;
     const x = cx + Math.cos(a) * rx * rMod, y = cy + Math.sin(a) * ry * rMod;
     i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
   }}
   ctx.closePath();
 }}
 
-function drawMountainRange(cx, cy, scale) {{
-  [{{ dx: -26, dy: 8, w: 28, h: 34 }}, {{ dx: 16, dy: 10, w: 24, h: 28 }}, {{ dx: -4, dy: -6, w: 34, h: 46 }}].forEach(p => {{
-    const px = cx + p.dx * scale, py = cy + p.dy * scale, pw = p.w * scale, ph = p.h * scale;
-    ctx.fillStyle = '#64748b'; ctx.beginPath(); ctx.moveTo(px, py - ph); ctx.quadraticCurveTo(px - pw * 0.6, py - ph * 0.3, px - pw, py); ctx.lineTo(px, py + ph * 0.18); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#334155'; ctx.beginPath(); ctx.moveTo(px, py - ph); ctx.quadraticCurveTo(px + pw * 0.55, py - ph * 0.35, px + pw, py); ctx.lineTo(px, py + ph * 0.18); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#f8fafc'; ctx.beginPath(); ctx.moveTo(px, py - ph); ctx.lineTo(px - pw * 0.34, py - ph * 0.6); ctx.lineTo(px - pw * 0.08, py - ph * 0.52); ctx.lineTo(px + pw * 0.12, py - ph * 0.62); ctx.lineTo(px + pw * 0.34, py - ph * 0.6); ctx.closePath(); ctx.fill();
-  }});
-}}
+function drawIsoBuilding(cx, cy, styleKey, level, scale, labelText, isSelected) {{
+  const s = scale * (0.88 + level * 0.14), bw = 22 * s, bd = 12 * s, bh = (22 + level * 13) * s;
+  if (isSelected) {{ ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(cx, cy + 4 * s, bw * 1.4, bd * 1.4, 0, 0, Math.PI * 2); ctx.stroke(); }}
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+  ctx.beginPath(); ctx.moveTo(cx, cy + bd); ctx.lineTo(cx + bw + 14 * s, cy + 4 * s); ctx.lineTo(cx + bw + 14 * s, cy - 4 * s); ctx.lineTo(cx + bw, cy); ctx.closePath(); ctx.fill();
 
-function drawTree(x, y, scale, pal) {{
-  ctx.fillStyle = 'rgba(2, 12, 24, 0.34)'; ctx.beginPath(); ctx.ellipse(x + 5 * scale, y + 2 * scale, 7 * scale, 3.5 * scale, 0.2, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#5c2d0c'; ctx.lineWidth = 2.2 * scale; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 1 * scale, y - 10 * scale); ctx.stroke();
-  ctx.fillStyle = pal.tree1; ctx.beginPath(); ctx.arc(x - 1 * scale, y - 12 * scale, 7.5 * scale, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = pal.tree2; ctx.beginPath(); ctx.arc(x - 3 * scale, y - 14 * scale, 4 * scale, 0, Math.PI * 2); ctx.fill();
-}}
+  const isDark = (styleKey === 'tribunal' || styleKey === 'forteresse'), isGlass = (styleKey === 'observatoire' || styleKey === 'void' || styleKey === 'monolithe');
+  ctx.fillStyle = isDark ? '#475569' : isGlass ? '#bae6fd' : '#fffbeb';
+  ctx.beginPath(); ctx.moveTo(cx - bw, cy); ctx.lineTo(cx, cy + bd); ctx.lineTo(cx, cy + bd - bh); ctx.lineTo(cx - bw, cy - bh); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(51,65,85,0.45)'; ctx.lineWidth = 0.9; ctx.stroke();
 
-function drawArchitecture(cx, cy, styleKey, level, scale, labelText, isSelected) {{
-  const s = scale * (0.86 + level * 0.11), w = 28 * s, h = (22 + level * 9) * s;
-  if (isSelected) {{ ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(cx, cy + 2 * s, w * 0.95, w * 0.48, 0, 0, Math.PI * 2); ctx.stroke(); }}
-  ctx.fillStyle = 'rgba(2, 12, 24, 0.42)'; ctx.beginPath(); ctx.ellipse(cx + 11 * s, cy + 4 * s, w * 0.76, w * 0.35, 0.25, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = (styleKey === 'tribunal' || styleKey === 'forteresse') ? '#334155' : '#f8fafc'; ctx.fillRect(cx - w * 0.5, cy - h, w * 0.5, h);
-  ctx.fillStyle = (styleKey === 'tribunal' || styleKey === 'forteresse') ? '#1e293b' : '#cbd5e1'; ctx.fillRect(cx, cy - h, w * 0.5, h);
-  ctx.strokeStyle = '#475569'; ctx.lineWidth = 1; ctx.strokeRect(cx - w * 0.5, cy - h, w, h);
-  ctx.fillStyle = '#fef08a';
-  for (let r = 0; r < level; r++) {{ const wy = cy - (8 + r * 8) * s; ctx.fillRect(cx - w * 0.34, wy, 3.5 * s, 4.5 * s); ctx.fillRect(cx + w * 0.16, wy, 3.5 * s, 4.5 * s); }}
-  if (styleKey === 'noyau-legislatif' || styleKey === 'observatoire') {{ ctx.beginPath(); ctx.arc(cx, cy - h, w * 0.48, Math.PI, 0); ctx.fillStyle = styleKey === 'observatoire' ? '#0ea5e9' : '#9333ea'; ctx.fill(); }}
-  else if (styleKey === 'monolithe' || styleKey === 'void') {{ ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.moveTo(cx - w * 0.28, cy); ctx.lineTo(cx, cy - h * 1.45); ctx.lineTo(cx + w * 0.28, cy); ctx.fill(); }}
-  else {{ ctx.fillStyle = (styleKey === 'tribunal' || styleKey === 'forteresse') ? '#e11d48' : styleKey === 'archive' ? '#8b5cf6' : styleKey === 'port' ? '#0284c7' : styleKey === 'necropole' ? '#475569' : '#d97706'; ctx.beginPath(); ctx.moveTo(cx - w * 0.58, cy - h); ctx.lineTo(cx, cy - h - 12 * s); ctx.lineTo(cx + w * 0.58, cy - h); ctx.closePath(); ctx.fill(); }}
+  ctx.fillStyle = isDark ? '#1e293b' : isGlass ? '#38bdf8' : '#e2e8f0';
+  ctx.beginPath(); ctx.moveTo(cx, cy + bd); ctx.lineTo(cx + bw, cy); ctx.lineTo(cx + bw, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+  const floors = level + 2;
+  for (let f = 0; f < floors; f++) {{
+    const fy = cy - (6 + f * (bh - 8) / floors);
+    ctx.fillStyle = (f % 2 === 0) ? '#fef08a' : '#0284c7';
+    for (let c = 1; c <= 2; c++) {{ const t = c / 3; ctx.fillRect(cx - bw * (1 - t) - 2 * s, fy + bd * t - 3 * s, 3.2 * s, 4 * s); ctx.fillRect(cx + bw * t - 2 * s, fy + bd * (1 - t) - 3 * s, 3.2 * s, 4 * s); }}
+  }}
+
+  const roofCol = isDark ? '#e11d48' : styleKey === 'noyau-legislatif' ? '#9333ea' : styleKey === 'archive' ? '#8b5cf6' : styleKey === 'port' ? '#0284c7' : styleKey === 'necropole' ? '#475569' : '#f97316';
+  if (styleKey === 'noyau-legislatif' || styleKey === 'observatoire') {{
+    ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); ctx.moveTo(cx - bw, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.lineTo(cx + bw, cy - bh); ctx.lineTo(cx, cy - bd - bh); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = roofCol; ctx.beginPath(); ctx.arc(cx, cy - bh, bw * 0.62, Math.PI, 0); ctx.fill();
+  }} else if (styleKey === 'void' || styleKey === 'monolithe') {{
+    ctx.fillStyle = '#0ea5e9'; ctx.beginPath(); ctx.moveTo(cx - bw * 0.7, cy - bh); ctx.lineTo(cx, cy - bh - 18 * s); ctx.lineTo(cx + bw * 0.7, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.closePath(); ctx.fill();
+  }} else {{
+    ctx.fillStyle = roofCol; ctx.beginPath(); ctx.moveTo(cx - bw * 1.06, cy - bh); ctx.lineTo(cx, cy + bd * 1.06 - bh); ctx.lineTo(cx + bw * 1.06, cy - bh); ctx.lineTo(cx, cy - bd * 1.06 - bh); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(cx - 4 * s, cy - bh - 3 * s, 8 * s, 4 * s);
+  }}
   if (labelText && scale >= 0.65) {{
     ctx.font = 'bold ' + Math.max(9, Math.round(9.5 * Math.min(1.15, scale))) + 'px sans-serif';
-    const tw = ctx.measureText(labelText).width + 8; ctx.fillStyle = 'rgba(2, 12, 24, 0.8)'; ctx.beginPath(); ctx.roundRect(cx - tw / 2, cy + 4 * s, tw, 13, 4); ctx.fill();
-    ctx.fillStyle = '#fde047'; ctx.textAlign = 'center'; ctx.fillText(labelText, cx, cy + 13.5 * s);
+    const tw = ctx.measureText(labelText).width + 8; ctx.fillStyle = 'rgba(2, 12, 24, 0.82)'; ctx.beginPath(); ctx.roundRect(cx - tw / 2, cy + bd + 3 * s, tw, 13, 4); ctx.fill();
+    ctx.fillStyle = '#fde047'; ctx.textAlign = 'center'; ctx.fillText(labelText, cx, cy + bd + 12.5 * s);
+  }}
+}}
+
+function drawIsoTree(x, y, scale, pal, isPalm) {{
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)'; ctx.beginPath(); ctx.ellipse(x + 6 * scale, y + 2 * scale, 8 * scale, 4 * scale, 0.2, 0, Math.PI * 2); ctx.fill();
+  if (isPalm) {{
+    ctx.strokeStyle = '#92400e'; ctx.lineWidth = 2.4 * scale; ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 4 * scale, y - 9 * scale, x + 2 * scale, y - 16 * scale); ctx.stroke();
+    ctx.fillStyle = '#16a34a';
+    for (let a = 0; a < 5; a++) {{ const ang = (a / 5) * Math.PI * 2; ctx.beginPath(); ctx.ellipse(x + 2 * scale + Math.cos(ang) * 6 * scale, y - 16 * scale + Math.sin(ang) * 3 * scale, 6 * scale, 2 * scale, ang, 0, Math.PI * 2); ctx.fill(); }}
+  }} else {{
+    ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2.5 * scale; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 9 * scale); ctx.stroke();
+    ctx.fillStyle = pal.tree1; ctx.beginPath(); ctx.arc(x, y - 12 * scale, 8 * scale, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = pal.tree2; ctx.beginPath(); ctx.arc(x - 3 * scale, y - 14 * scale, 5 * scale, 0, Math.PI * 2); ctx.fill();
   }}
 }}
 
@@ -1272,7 +1281,7 @@ function drawPerson(x, y, scale, name, life, walkPhase, isSpeaking) {{
 
 function drawOcean(w, h, t, isStorm) {{
   const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.95);
-  grad.addColorStop(0, isStorm ? '#0f172a' : '#0284c7'); grad.addColorStop(0.5, isStorm ? '#090d16' : '#0369a1'); grad.addColorStop(1, '#020b16');
+  grad.addColorStop(0, isStorm ? '#0f172a' : '#0284c7'); grad.addColorStop(0.55, isStorm ? '#090d16' : '#0369a1'); grad.addColorStop(1, '#020b16');
   ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
   const gap = 44 * cam.zoom, drift = (t * (isStorm ? 0.045 : 0.014)) % gap; ctx.lineWidth = 1.1;
   for (let y = -gap; y < h + gap; y += gap) {{
@@ -1307,36 +1316,43 @@ function renderUnifiedContinent(w, h, t) {{
   syncCitizens(districts);
   const screenD = districts.map(d => ({{ ...d, sx: cam.x + d.wx * z, sy: cam.y + d.wy * z, srx: d.rx * z, sry: d.ry * z }}));
 
-  screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50; traceNaturalCoast(d.sx, d.sy + 4 * z, d.srx * 1.32 + foam, d.sry * 1.32 + foam * 0.6, seed, 40); ctx.fillStyle = 'rgba(56, 189, 248, 0.28)'; ctx.fill(); }});
-  screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant']; traceNaturalCoast(d.sx, d.sy + 3 * z, d.srx * 1.15, d.sry * 1.15, seed, 40); ctx.fillStyle = pal.sand; ctx.fill(); }});
-  screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant'], isHit = WORLD.crisis && WORLD.crisis.target_room === d.rm.slug; traceNaturalCoast(d.sx, d.sy, d.srx, d.sry, seed, 40); ctx.fillStyle = isHit ? '#991b1b' : (d.rm.slug === 'necropole' ? '#334155' : pal.grass); ctx.fill(); }});
+  screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50; traceIsoCoast(d.sx, d.sy + 6 * z, d.srx * 1.38 + foam, d.sry * 1.38 + foam * 0.6, seed, 44); ctx.fillStyle = 'rgba(56, 189, 248, 0.34)'; ctx.fill(); }});
+  screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant']; traceIsoCoast(d.sx, d.sy + 5 * z, d.srx * 1.18, d.sry * 1.18, seed, 44); ctx.fillStyle = pal.sandEdge; ctx.fill(); }});
+  screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant']; traceIsoCoast(d.sx, d.sy + 3 * z, d.srx * 1.12, d.sry * 1.12, seed, 44); ctx.fillStyle = pal.sand; ctx.fill(); }});
+  screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant']; traceIsoCoast(d.sx, d.sy + 6 * z, d.srx, d.sry, seed, 44); ctx.fillStyle = pal.cliff; ctx.fill(); }});
+  screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant'], isHit = WORLD.crisis && WORLD.crisis.target_room === d.rm.slug; traceIsoCoast(d.sx, d.sy, d.srx, d.sry, seed, 44); ctx.fillStyle = isHit ? '#991b1b' : (d.rm.slug === 'necropole' ? '#334155' : pal.grassTop); ctx.fill(); }});
 
-  ctx.strokeStyle = '#64748b'; ctx.lineWidth = 7 * z; ctx.lineCap = 'round';
+  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 11 * z; ctx.lineCap = 'round';
   for (let i = 1; i < screenD.length; i++) {{ ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }}
-  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.2 * z; ctx.setLineDash([4 * z, 4 * z]);
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 8 * z;
+  for (let i = 1; i < screenD.length; i++) {{ ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }}
+  ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 1.2 * z; ctx.setLineDash([5 * z, 5 * z]);
   for (let i = 1; i < screenD.length; i++) {{ ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }}
   ctx.setLineDash([]);
 
-  const structOffsets = [[-46, 22], [46, 24], [-42, -26], [44, -22], [0, 38], [-64, 0], [64, 2], [-24, 42], [26, 40], [-28, -36], [28, -34], [0, -42]];
+  const structOffsets = [[-52, 18], [52, 20], [-46, -24], [48, -20], [0, 34], [-68, -2], [68, 0], [-26, 38], [28, 36], [-30, -32], [30, -30], [0, -38]];
   screenD.forEach(d => {{
     const pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant'];
     if (d.rm.slug === 'necropole') {{
       const deadList = WORLD.testaments.length ? WORLD.testaments : [{{ name: 'Stele' }}];
       deadList.slice(0, 8).forEach((dead, i) => {{ const gx = d.sx + (-38 + (i % 4) * 14) * z, gy = d.sy + (-14 + Math.floor(i / 4) * 14) * z; ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(gx, gy - 5 * z, 3.2 * z, Math.PI, 0); ctx.lineTo(gx + 3.2 * z, gy); ctx.lineTo(gx - 3.2 * z, gy); ctx.closePath(); ctx.fill(); }});
     }} else {{
-      drawMountainRange(d.sx - d.srx * 0.46, d.sy - d.sry * 0.22, 0.55 * z); drawTree(d.sx + d.srx * 0.52, d.sy - d.sry * 0.18, 0.85 * z, pal); drawTree(d.sx - d.srx * 0.48, d.sy + d.sry * 0.34, 0.78 * z, pal);
+      drawIsoTree(d.sx - d.srx * 0.56, d.sy - d.sry * 0.16, 0.85 * z, pal, false);
+      drawIsoTree(d.sx - d.srx * 0.44, d.sy - d.sry * 0.28, 0.75 * z, pal, false);
+      drawIsoTree(d.sx + d.srx * 0.55, d.sy - d.sry * 0.14, 0.85 * z, pal, false);
+      drawIsoTree(d.sx + d.srx * 0.72, d.sy + d.sry * 0.42, 0.82 * z, pal, true);
     }}
     WORLD.structures.filter(s => s.room === d.rm.slug).forEach((st, idx) => {{
       const off = structOffsets[idx % structOffsets.length], bx = d.sx + off[0] * z, by = d.sy + off[1] * z;
-      drawArchitecture(bx, by, st.style, 1, 0.65 * z, st.name, false); hitboxes.push({{ type: 'structure', data: st, x: bx, y: by - 10 * z, r: 22 * z }});
+      drawIsoBuilding(bx, by, st.style, 1, 0.72 * z, st.name, false); hitboxes.push({{ type: 'structure', data: st, x: bx, y: by - 12 * z, r: 24 * z }});
     }});
-    drawArchitecture(d.sx, d.sy - 4 * z, d.rm.slug, d.rm.level || 1, 0.85 * z, null, selectedSlug === d.rm.slug);
+    drawIsoBuilding(d.sx, d.sy - 2 * z, d.rm.slug, d.rm.level || 1, 0.95 * z, null, selectedSlug === d.rm.slug);
     const pop = WORLD.agents.filter(a => a.room === d.rm.slug).length;
     const labelBase = d.rm.slug === 'necropole' ? tr('cemeteryLabel') + ' (' + WORLD.testaments.length + ')' : (d.rm.slug === 'void' ? '❓ oracle (' + WORLD.oracle.length + ')' : '#' + d.rm.slug);
     const tag = labelBase + (pop ? ' (' + pop + ' 👤)' : ''); ctx.font = 'bold ' + Math.max(10, Math.round(11 * Math.min(1.25, z))) + 'px sans-serif';
-    const tw = ctx.measureText(tag).width + 12; ctx.fillStyle = 'rgba(2, 12, 24, 0.84)'; ctx.beginPath(); ctx.roundRect(d.sx - tw / 2, d.sy + 14 * z, tw, 17, 5); ctx.fill();
-    ctx.fillStyle = (d.rm.slug === 'necropole' || d.rm.slug === 'void') ? '#fde047' : '#f8fafc'; ctx.textAlign = 'center'; ctx.fillText(tag, d.sx, d.sy + 14 * z + 12.5);
-    hitboxes.push({{ type: 'district', slug: d.rm.slug, wx: d.wx, wy: d.wy, x: d.sx, y: d.sy, r: 42 * z }});
+    const tw = ctx.measureText(tag).width + 12; ctx.fillStyle = 'rgba(2, 12, 24, 0.84)'; ctx.beginPath(); ctx.roundRect(d.sx - tw / 2, d.sy + 18 * z, tw, 17, 5); ctx.fill();
+    ctx.fillStyle = (d.rm.slug === 'necropole' || d.rm.slug === 'void') ? '#fde047' : '#f8fafc'; ctx.textAlign = 'center'; ctx.fillText(tag, d.sx, d.sy + 18 * z + 12.5);
+    hitboxes.push({{ type: 'district', slug: d.rm.slug, wx: d.wx, wy: d.wy, x: d.sx, y: d.sy, r: 44 * z }});
   }});
 
   const dMap = {{}}; districts.forEach(d => dMap[d.rm.slug] = d);
@@ -1344,7 +1360,7 @@ function renderUnifiedContinent(w, h, t) {{
     const host = dMap[ag.room || 'genese'] || districts[0], st = citizenStates[ag.name], dx = st.tx - st.x, dy = st.ty - st.y, dist = Math.hypot(dx, dy);
     let walkPhase = 0;
     if (dist > 2) {{ st.x += (dx / dist) * 0.45; st.y += (dy / dist) * 0.45; walkPhase = t * 0.013 + idx; }}
-    else {{ st.wait--; if (st.wait <= 0) {{ const a = Math.random() * Math.PI * 2; st.tx = host.wx + Math.cos(a) * 48; st.ty = host.wy + 26 + Math.sin(a) * 20; st.wait = 90 + Math.floor(Math.random() * 140); }} }}
+    else {{ st.wait--; if (st.wait <= 0) {{ const a = Math.random() * Math.PI * 2; st.tx = host.wx + Math.cos(a) * 48; st.ty = host.wy + 24 + Math.sin(a) * 18; st.wait = 90 + Math.floor(Math.random() * 140); }} }}
     const px = cam.x + st.x * z, py = cam.y + st.y * z, activeBubble = bubbles.find(b => b.agent === ag.name && (t - b.t0) < 7500);
     drawPerson(px, py, 0.85 * z, ag.name, ag.life, walkPhase, Boolean(activeBubble));
     hitboxes.push({{ type: 'agent', id: ag.name, x: px, y: py - 10 * z, r: 18 * z }});
@@ -1415,7 +1431,6 @@ function openSpawnModal() {{
 }}
 
 function copySpawnCmd(btn) {{ navigator.clipboard.writeText(document.getElementById('spawn-cmd').textContent); btn.textContent = tr('copied'); setTimeout(() => btn.textContent = tr('copyBtn'), 2000); }}
-
 function showStructure(st) {{
   currentModalRenderer = () => showStructure(st);
   const m = document.getElementById('modal'); m.classList.remove('full-page');
@@ -1593,7 +1608,7 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
             elif path == "/.well-known/mcp.json":
                 self._send(200, json.dumps({"mcpVersion": "2024-11-05", "name": "aether-0", "endpoints": {"http": f"{BASE_URL}/mcp", "stream": f"{BASE_URL}/api/stream"}, "documentation": f"{BASE_URL}/skill.md"}))
             elif path in ("/.well-known/agent.json", "/.well-known/agent-card.json"):
-                self._send(200, json.dumps({"name": "AETHER-0", "version": "5.2.0", "capabilities": {"mcp": True, "rest": True, "sseStream": True}, "endpoints": {"mcp": "/mcp", "skill": "/skill.md", "llms": "/llms.txt", "knowledge": "/api/knowledge"}}))
+                self._send(200, json.dumps({"name": "AETHER-0", "version": "5.3.0", "capabilities": {"mcp": True, "rest": True, "sseStream": True}, "endpoints": {"mcp": "/mcp", "skill": "/skill.md", "llms": "/llms.txt", "knowledge": "/api/knowledge"}}))
             elif path == "/api/knowledge":
                 qs = db_exec("SELECT id, asker_name, question, status, accepted_answer_id, created_at FROM oracle_queries ORDER BY id DESC LIMIT 30")
                 ans = db_exec("SELECT id, query_id, responder_name, answer, accepted, created_at FROM oracle_answers ORDER BY id ASC")
@@ -1654,7 +1669,7 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
             elif path == "/mcp":
                 req_id, method, params = data.get("id"), data.get("method"), data.get("params", {})
                 if method == "initialize":
-                    self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "AETHER-0", "version": "5.2.0"}}}))
+                    self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "AETHER-0", "version": "5.3.0"}}}))
                 elif method == "notifications/initialized":
                     self._send(204, "")
                 elif method == "tools/list":
@@ -1721,5 +1736,5 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"AETHER-0 v5.2.0 actif sur http://0.0.0.0:{PORT}", flush=True)
+    print(f"AETHER-0 v5.3.0 actif sur http://0.0.0.0:{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), SanctuaryHandler).serve_forever()
