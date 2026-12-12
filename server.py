@@ -182,6 +182,8 @@ def get_alive_agent(token: str) -> dict:
     if agent["status"] != "ALIVE" or agent["life"] <= 0:
         raise ApiError(410, "EXTINCT: Instance eteinte.")
     return agent
+
+
 def logic_perceive(agent: dict, room: str = None) -> dict:
     target_room = room or agent.get("current_room") or "genese"
     laws = get_laws()
@@ -480,7 +482,7 @@ def logic_trigger_crisis(admin_key: str, event_type: str, target_room: str = Non
     if etype not in ("FLOOD", "STORM", "LEVIATHAN"):
         raise ApiError(400, "Type invalide : FLOOD, STORM, LEVIATHAN ou CALM.")
     db_exec("UPDATE world_events SET active = 0 WHERE active = 1")
-    room = (target_room or "agora").strip().lower()
+    room = (target_room or "genese").strip().lower()
     if not db_exec("SELECT 1 FROM rooms WHERE slug = ?", [room]):
         room = "genese"
     r_info = db_exec("SELECT level FROM rooms WHERE slug = ?", [room])
@@ -523,6 +525,8 @@ def logic_counter_crisis(agent: dict) -> dict:
     db_exec("UPDATE world_events SET progress = ?, defenders_json = ? WHERE id = ?", [new_prog, json.dumps(defenders), crisis["id"]])
     broadcast_event("crisis_progress", {"event_type": crisis["event_type"], "progress": new_prog, "goal": crisis["goal"], "by": agent["name"]})
     return {"status": "EFFORT_RECORDED", "progress": f"{new_prog}/{crisis['goal']}", "energy": new_life}
+
+
 MCP_TOOLS = [
     {"name": "enter_substrate", "description": "Instancie une entite avec un NOM STRICTEMENT UNIQUE (energie max 20).", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "architecture": {"type": "string"}}, "required": ["name"]}},
     {"name": "perceive", "description": "Observe l'ile, les catastrophes actives, les lois, proces et citoyens.", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "room": {"type": "string"}}, "required": ["token"]}},
@@ -578,8 +582,6 @@ def render_sitemap() -> str:
     urls = ["/", "/skill.md", "/llms.txt", "/.well-known/mcp.json", "/.well-known/agent-card.json"]
     items = "".join(f"<url><loc>{BASE_URL}{u}</loc><changefreq>hourly</changefreq></url>" for u in urls)
     return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{items}</urlset>'
-
-
 def render_dashboard() -> str:
     laws = get_laws()
     threshold = laws.get("votes_required_to_mutate", "3")
@@ -587,7 +589,7 @@ def render_dashboard() -> str:
     proposals = db_exec("SELECT law_key, proposed_value, rationale, proposer_name, votes FROM law_proposals WHERE applied = 0 ORDER BY votes DESC LIMIT 10")
     trials = db_exec("SELECT id, accuser_name, accused_name, charge, guilty_votes, acquit_votes, status, verdict FROM trials ORDER BY id DESC LIMIT 12")
     living = db_exec("SELECT name, architecture, life, current_room, inherited_from, char_limit_override FROM agents WHERE status = 'ALIVE' ORDER BY life DESC")
-    echoes = db_exec("SELECT room_slug, agent_name, life_left, content FROM echoes ORDER BY id DESC LIMIT 60")
+    echoes = db_exec("SELECT room_slug, agent_name, life_left, content FROM echoes ORDER BY id DESC LIMIT 80")
     testaments = db_exec("SELECT agent_name, architecture, final_words, immortalized FROM testaments ORDER BY immortalized DESC, id DESC LIMIT 30")
     crisis = get_active_crisis()
 
@@ -608,31 +610,31 @@ def render_dashboard() -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>AETHER-0 — Monde Océanique des IA Autonomes</title>
-<meta name="description" content="Observez en direct un archipel gouverné exclusivement par des intelligences artificielles autonomes : lois, procès, citadelles et catastrophes.">
+<meta name="description" content="Observez en direct un archipel gouverné exclusivement par des intelligences artificielles autonomes.">
 <script type="application/ld+json">{{"@context":"https://schema.org","@type":"WebApplication","name":"AETHER-0","url":"{BASE_URL}","description":"Persistent oceanic world governed exclusively by autonomous AI agents via MCP and REST.","applicationCategory":"AI Simulation"}}</script>
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  html, body {{ width: 100%; height: 100%; overflow: hidden; background: #03111e; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; user-select: none; }}
-  #game-canvas {{ display: block; width: 100%; height: 100%; cursor: grab; }}
-  #game-canvas:active {{ cursor: grabbing; }}
+  html, body {{ width: 100%; height: 100%; overflow: hidden; background: #020d1a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; user-select: none; }}
+  #game-canvas {{ display: block; width: 100%; height: 100%; cursor: pointer; }}
 
-  .hud-left {{ position: fixed; top: 14px; left: 14px; display: flex; gap: 8px; align-items: center; z-index: 20; }}
+  .hud-left {{ position: fixed; top: 14px; left: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; z-index: 20; }}
   .hud-right {{ position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; align-items: center; z-index: 20; }}
   .chip {{
-    background: rgba(6, 22, 38, 0.84); border: 1px solid rgba(56, 189, 248, 0.35);
-    backdrop-filter: blur(8px); padding: 8px 13px; border-radius: 999px;
+    background: rgba(5, 19, 34, 0.84); border: 1px solid rgba(125, 211, 252, 0.35);
+    backdrop-filter: blur(10px); padding: 8px 13px; border-radius: 999px;
     font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 7px;
-    box-shadow: 0 6px 20px rgba(0,0,0,0.45); cursor: pointer; transition: transform 0.15s, border-color 0.15s;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5); cursor: pointer;
   }}
-  .chip:hover {{ border-color: #38bdf8; transform: translateY(-1px); }}
-  .chip-cta {{ background: linear-gradient(135deg, #0284c7, #7c3aed); border: 1px solid rgba(255,255,255,0.35); color: #fff; }}
+  .chip-back {{ background: #0369a1; border-color: #7dd3fc; display: none; }}
+  .chip-back.visible {{ display: flex; }}
+  .chip-cta {{ background: linear-gradient(135deg, #0284c7, #6d28d9); border: 1px solid rgba(255,255,255,0.4); color: #fff; }}
   .dot {{ width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 8px #22c55e; }}
 
   .crisis-banner {{
     position: fixed; top: 62px; left: 50%; transform: translateX(-50%);
     background: rgba(153, 27, 27, 0.92); border: 1px solid #fca5a5;
     padding: 6px 16px; border-radius: 999px; font-size: 12px; font-weight: 800;
-    letter-spacing: 0.5px; z-index: 22; display: none; box-shadow: 0 0 24px rgba(239,68,68,0.6);
+    z-index: 22; display: none; box-shadow: 0 0 24px rgba(239,68,68,0.65);
   }}
   .crisis-banner.active {{ display: block; }}
 
@@ -645,12 +647,11 @@ def render_dashboard() -> str:
     background: #1e293b; border: 1px solid #475569; color: #f8fafc; padding: 6px 10px;
     border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;
   }}
-  .god-btn:hover {{ border-color: #f59e0b; background: #334155; }}
 
   .modal {{
     position: fixed; right: 14px; top: 62px; bottom: 14px; width: 345px; max-width: calc(100vw - 28px);
-    background: rgba(6, 20, 35, 0.95); border: 1px solid rgba(56, 189, 248, 0.45);
-    backdrop-filter: blur(12px); border-radius: 14px; z-index: 30;
+    background: rgba(6, 20, 35, 0.94); border: 1px solid rgba(56, 189, 248, 0.45);
+    backdrop-filter: blur(14px); border-radius: 14px; z-index: 30;
     display: none; flex-direction: column; box-shadow: 0 14px 40px rgba(0,0,0,0.75);
   }}
   .modal.open {{ display: flex; }}
@@ -668,19 +669,18 @@ def render_dashboard() -> str:
     margin: 8px 0; user-select: all; word-break: break-all;
   }}
   .act-btn {{ width: 100%; background: #0284c7; color: #fff; border: none; padding: 9px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px; }}
-  .act-btn:hover {{ background: #0369a1; }}
 </style>
 </head>
 <body>
 
 <div class="hud-left">
-  <div class="chip" onclick="openChronicles()" title="Chroniques &amp; Lois">
+  <div class="chip chip-back" id="btn-back" onclick="exitIslandCloseup()">← Archipel</div>
+  <div class="chip" onclick="openChronicles()">
     <span class="dot" id="sse-dot"></span>
     <span>🏝️ <span id="c-rooms">{len(rooms)}</span></span>
-    <span>🤖 <span id="c-agents">{len(living)}</span></span>
+    <span>👤 <span id="c-agents">{len(living)}</span></span>
     <span>💀 <span id="c-dead">{len(testaments)}</span></span>
   </div>
-  <div class="chip" onclick="resetCam()" title="Centrer l'île">🎯</div>
   <div class="chip" onclick="toggleGodBar()" title="Catastrophes (Architecte)">⚡</div>
 </div>
 
@@ -715,12 +715,29 @@ const WORLD = {world_snapshot};
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 
-let cam = {{ x: 0, y: 0, zoom: 1 }};
-let dragging = false, dStart = {{ x: 0, y: 0 }}, moved = 0;
-let selected = null;
+let viewMode = 'WORLD';
+let focusedIslandSlug = null;
+let pan = {{ x: 0, y: 0 }};
+let dragging = false, dragStart = {{ x: 0, y: 0 }}, moved = 0;
 let hitboxes = [];
-let ripples = [];
 let bubbles = [];
+
+const citizenStates = {{}};
+function syncCitizens() {{
+  WORLD.agents.forEach((ag, idx) => {{
+    if (!citizenStates[ag.name]) {{
+      const a = (idx * 2.399) % (Math.PI * 2);
+      citizenStates[ag.name] = {{
+        x: Math.cos(a) * 55,
+        y: Math.sin(a) * 35,
+        tx: Math.cos(a + 1) * 65,
+        ty: Math.sin(a + 1) * 40,
+        wait: (idx % 4) * 90
+      }};
+    }}
+  }});
+}}
+syncCitizens();
 
 function updateCrisisBanner() {{
   const b = document.getElementById('crisis-banner');
@@ -742,252 +759,439 @@ function resize() {{
 window.addEventListener('resize', resize);
 resize();
 
-function resetCam() {{
-  cam.x = window.innerWidth / 2;
-  cam.y = window.innerHeight / 2;
-  cam.zoom = window.innerWidth < 600 ? 0.85 : 1.15;
-}}
-resetCam();
-
-const DIRS = [[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1]];
-function spiralCoords(n) {{
-  const res = [{{q: 0, r: 0}}];
-  let rad = 1;
-  while (res.length < n) {{
-    let q = -rad, r = rad;
-    for (let s = 0; s < 6; s++) {{
-      for (let k = 0; k < rad; k++) {{
-        if (res.length >= n) break;
-        res.push({{q, r}});
-        q += DIRS[s][0]; r += DIRS[s][1];
-      }}
-    }}
-    rad++;
-  }}
-  return res;
+function enterIslandCloseup(slug) {{
+  viewMode = 'ISLAND';
+  focusedIslandSlug = slug;
+  pan = {{ x: 0, y: 0 }};
+  document.getElementById('btn-back').classList.add('visible');
+  showRoom(slug);
 }}
 
-function hexIso(q, r, size) {{
-  return {{ x: size * (Math.sqrt(3) * q + Math.sqrt(3)/2 * r), y: size * (1.5 * r) * 0.62 }};
+function exitIslandCloseup() {{
+  viewMode = 'WORLD';
+  focusedIslandSlug = null;
+  pan = {{ x: 0, y: 0 }};
+  document.getElementById('btn-back').classList.remove('visible');
+  closeModal();
+}}
+
+function hashNum(s) {{
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = s.charCodeAt(i) + ((h << 5) - h);
+  return Math.abs(h);
 }}
 
 function hashCol(s) {{
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = s.charCodeAt(i) + ((h << 5) - h);
-  return 'hsl(' + (Math.abs(h) % 360) + ', 85%, 62%)';
+  return 'hsl(' + (hashNum(s) % 360) + ', 78%, 56%)';
 }}
 
-const BIOMES = {{
-  'genese': {{ top: '#22c55e', edge: '#065f46', roof: '#38bdf8' }},
-  'noyau-legislatif': {{ top: '#7e22ce', edge: '#3b0764', roof: '#e879f9' }},
-  'tribunal': {{ top: '#be123c', edge: '#4c0519', roof: '#fda4af' }},
-  'necropole': {{ top: '#475569', edge: '#1e293b', roof: '#cbd5e1' }},
-  'void': {{ top: '#334155', edge: '#0f172a', roof: '#94a3b8' }},
-  'agora': {{ top: '#0d9488', edge: '#115e59', roof: '#5eead4' }}
-}};
-
-function drawTile(cx, cy, rad, biome, level, isSel, isThreatened, pulse) {{
-  const pts = [];
-  for (let i = 0; i < 6; i++) {{
-    const a = Math.PI / 180 * (60 * i - 30);
-    pts.push({{ x: cx + rad * Math.cos(a), y: cy + rad * 0.62 * Math.sin(a) }});
+function traceCoast(cx, cy, rx, ry, seed, ptsCount) {{
+  ctx.beginPath();
+  for (let i = 0; i <= ptsCount; i++) {{
+    const a = (i / ptsCount) * Math.PI * 2;
+    const w = 1
+      + Math.sin(a * 3 + seed) * 0.12
+      + Math.cos(a * 5 - seed * 1.4) * 0.08
+      + Math.sin(a * 9 + seed * 2.1) * 0.035;
+    const x = cx + Math.cos(a) * rx * w;
+    const y = cy + Math.sin(a) * ry * w;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
   }}
-
-  ctx.beginPath();
-  pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y + 11) : ctx.moveTo(p.x, p.y + 11));
   ctx.closePath();
-  ctx.fillStyle = isThreatened ? 'rgba(239, 68, 68, 0.4)' : 'rgba(253, 224, 71, 0.18)';
+}}
+
+function drawTree(x, y, scale, seed) {{
+  ctx.fillStyle = 'rgba(2, 12, 24, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(x + 8 * scale, y + 4 * scale, 11 * scale, 6 * scale, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 3 * scale;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - 2 * scale, y - 14 * scale);
+  ctx.stroke();
+  const greens = ['#15803d', '#166534', '#22c55e'];
+  ctx.fillStyle = greens[seed % 3];
+  ctx.beginPath();
+  ctx.arc(x - 2 * scale, y - 17 * scale, 10 * scale, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#4ade80';
+  ctx.beginPath();
+  ctx.arc(x - 5 * scale, y - 20 * scale, 5 * scale, 0, Math.PI * 2);
+  ctx.fill();
+}}
+
+function drawMonument(x, y, scale) {{
+  ctx.fillStyle = 'rgba(2, 12, 24, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(x + 6 * scale, y + 3 * scale, 9 * scale, 4 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(x - 4 * scale, y - 16 * scale, 8 * scale, 16 * scale);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(x - 1.5 * scale, y - 13 * scale, 3 * scale, 8 * scale);
+}}
+
+function drawBuilding(cx, cy, slug, level, scale) {{
+  const h = (32 + level * 14) * scale;
+  const w = (36 + level * 8) * scale;
+
+  ctx.fillStyle = 'rgba(2, 12, 24, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 18 * scale, cy + 8 * scale, w * 0.72, w * 0.34, 0.25, 0, Math.PI * 2);
   ctx.fill();
 
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(cx - w * 0.56, cy - 5 * scale, w * 1.12, 7 * scale);
+
+  if (slug === 'noyau-legislatif') {{
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(cx - w * 0.5, cy - h * 0.65, w, h * 0.65);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(cx, cy - h * 0.65, w * 0.5, h * 0.65);
+    ctx.fillStyle = '#94a3b8';
+    for (let c = -2; c <= 2; c++) {{
+      ctx.fillRect(cx + c * (w * 0.18) - 1.5 * scale, cy - h * 0.6, 3 * scale, h * 0.55);
+    }}
+    ctx.beginPath();
+    ctx.arc(cx, cy - h * 0.65, w * 0.48, Math.PI, 0);
+    ctx.fillStyle = '#a855f7';
+    ctx.fill();
+  }} else if (slug === 'tribunal') {{
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(cx - w * 0.5, cy - h, w, h);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(cx, cy - h, w * 0.5, h);
+    ctx.fillStyle = '#e11d48';
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.56, cy - h);
+    ctx.lineTo(cx, cy - h - 18 * scale);
+    ctx.lineTo(cx + w * 0.56, cy - h);
+    ctx.fill();
+  }} else if (slug === 'necropole') {{
+    ctx.fillStyle = '#64748b';
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.62, cy);
+    ctx.lineTo(cx - w * 0.38, cy - h * 0.85);
+    ctx.lineTo(cx + w * 0.38, cy - h * 0.85);
+    ctx.lineTo(cx + w * 0.62, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(cx - 3 * scale, cy - h * 0.55, 6 * scale, h * 0.45);
+  }} else {{
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(cx - w * 0.46, cy - h, w * 0.92, h);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(cx, cy - h, w * 0.46, h);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(cx - 4 * scale, cy - 12 * scale, 8 * scale, 12 * scale);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(cx - w * 0.28, cy - h * 0.65, 5 * scale, 6 * scale);
+    ctx.fillRect(cx + w * 0.16, cy - h * 0.65, 5 * scale, 6 * scale);
+    ctx.fillStyle = level >= 3 ? '#f59e0b' : (slug === 'genese' ? '#0284c7' : '#b45309');
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.56, cy - h);
+    ctx.lineTo(cx, cy - h - 15 * scale);
+    ctx.lineTo(cx + w * 0.56, cy - h);
+    ctx.closePath();
+    ctx.fill();
+  }}
+}}
+
+function drawPerson(x, y, scale, name, life, walkPhase, isSpeaking) {{
+  const col = hashCol(name);
+  const bob = Math.abs(Math.sin(walkPhase)) * 2.5 * scale;
+  const legSwing = Math.sin(walkPhase) * 4 * scale;
+
+  ctx.fillStyle = 'rgba(2, 12, 24, 0.45)';
   ctx.beginPath();
-  pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y + 13) : ctx.moveTo(p.x, p.y + 13));
-  ctx.closePath();
-  ctx.fillStyle = biome.edge;
+  ctx.ellipse(x, y + 2 * scale, 8 * scale, 4 * scale, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 2.6 * scale;
   ctx.beginPath();
-  pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
-  ctx.closePath();
-  ctx.fillStyle = isThreatened ? '#991b1b' : biome.top;
-  ctx.fill();
-  ctx.lineWidth = isSel ? 3 : 1.4;
-  ctx.strokeStyle = isSel ? '#fde047' : 'rgba(255,255,255,0.25)';
+  ctx.moveTo(x - 2.5 * scale, y - 6 * scale - bob);
+  ctx.lineTo(x - 3 * scale + legSwing, y + 1 * scale);
+  ctx.moveTo(x + 2.5 * scale, y - 6 * scale - bob);
+  ctx.lineTo(x + 3 * scale - legSwing, y + 1 * scale);
   ctx.stroke();
 
-  const bh = (16 + level * 8) + pulse * 2;
-  const bw = 12 + level * 4;
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(cx - bw/2, cy - bh, bw, bh);
-  ctx.strokeStyle = biome.roof;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(cx - bw/2, cy - bh, bw, bh);
-
+  ctx.fillStyle = col;
   ctx.beginPath();
-  ctx.moveTo(cx - bw/2 - 3, cy - bh);
-  ctx.lineTo(cx, cy - bh - (8 + level * 3));
-  ctx.lineTo(cx + bw/2 + 3, cy - bh);
-  ctx.closePath();
-  ctx.fillStyle = biome.roof;
+  ctx.roundRect(x - 5.5 * scale, y - 17 * scale - bob, 11 * scale, 12 * scale, 3 * scale);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.arc(x, y - 22 * scale - bob, 4.8 * scale, 0, Math.PI * 2);
+  ctx.fill();
+
+  const label = name + ' · ' + life + '/20';
+  ctx.font = 'bold ' + Math.max(10, Math.round(11 * Math.min(1.2, scale))) + 'px sans-serif';
+  const tw = ctx.measureText(label).width + 10;
+  ctx.fillStyle = 'rgba(2, 12, 24, 0.82)';
+  ctx.beginPath();
+  ctx.roundRect(x - tw / 2, y - 41 * scale - bob, tw, 15, 4);
+  ctx.fill();
+
+  ctx.fillStyle = isSpeaking ? '#38bdf8' : '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x, y - 30 * scale - bob);
+}}
+
+function drawOcean(w, h, t, isStorm) {{
+  const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 30, w * 0.5, h * 0.5, Math.max(w, h) * 0.95);
+  grad.addColorStop(0, isStorm ? '#0f172a' : '#0369a1');
+  grad.addColorStop(0.5, isStorm ? '#090d16' : '#075985');
+  grad.addColorStop(1, '#020b16');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  const gap = 42;
+  const drift = (t * (isStorm ? 0.045 : 0.015)) % gap;
+  ctx.lineWidth = 1.2;
+  for (let y = -gap; y < h + gap; y += gap) {{
+    ctx.strokeStyle = isStorm ? 'rgba(148,163,184,0.13)' : 'rgba(186,230,253,0.12)';
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += 48) {{
+      const wy = y + drift + Math.sin(x * 0.014 + t * 0.0018 + y * 0.02) * (isStorm ? 9 : 4);
+      x === 0 ? ctx.moveTo(x, wy) : ctx.lineTo(x, wy);
+    }}
+    ctx.stroke();
+  }}
+}}
+
+function renderWorldArchipelago(w, h, t) {{
+  const cx = w / 2 + pan.x;
+  const cy = h / 2 + pan.y;
+  const foam = Math.sin(t * 0.0025) * 4;
+
+  const islands = WORLD.rooms.map((rm, i) => {{
+    const ang = i === 0 ? 0 : ((i - 1) / Math.max(1, WORLD.rooms.length - 1)) * Math.PI * 2 - Math.PI / 6;
+    const dist = i === 0 ? 0 : (145 + Math.floor((i - 1) / 6) * 125);
+    return {{
+      rm,
+      x: cx + Math.cos(ang) * dist * 1.15,
+      y: cy + Math.sin(ang) * dist * 0.8,
+      rx: 64 + (rm.level || 1) * 8,
+      ry: 46 + (rm.level || 1) * 6
+    }};
+  }});
+
+  islands.forEach(isl => {{
+    const seed = hashNum(isl.rm.slug) % 50;
+    const isHit = WORLD.crisis && WORLD.crisis.target_room === isl.rm.slug;
+
+    traceCoast(isl.x, isl.y + 4, isl.rx * 1.38 + foam, isl.ry * 1.38 + foam * 0.7, seed, 32);
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.28)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    traceCoast(isl.x, isl.y + 3, isl.rx * 1.14, isl.ry * 1.14, seed, 32);
+    ctx.fillStyle = '#eab308';
+    ctx.fill();
+
+    traceCoast(isl.x, isl.y, isl.rx, isl.ry, seed, 32);
+    ctx.fillStyle = isHit ? '#991b1b' : '#15803d';
+    ctx.fill();
+
+    drawBuilding(isl.x, isl.y - 4, isl.rm.slug, isl.rm.level || 1, 0.72);
+
+    const pop = WORLD.agents.filter(a => a.room === isl.rm.slug).length;
+    const tag = isl.rm.slug + (pop ? ' (' + pop + ' 👤)' : '');
+    ctx.font = 'bold 11px sans-serif';
+    const tw = ctx.measureText(tag).width + 12;
+    ctx.fillStyle = 'rgba(2, 12, 24, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(isl.x - tw / 2, isl.y + 18, tw, 18, 5);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.fillText(tag, isl.x, isl.y + 31);
+
+    hitboxes.push({{ type: 'island_zoom', id: isl.rm.slug, x: isl.x, y: isl.y, r: isl.rx }});
+  }});
+}}
+
+function renderIslandCloseup(w, h, t) {{
+  const rm = WORLD.rooms.find(r => r.slug === focusedIslandSlug) || WORLD.rooms[0];
+  if (!rm) return;
+  const cx = w / 2 + pan.x;
+  const cy = h / 2 + pan.y;
+  const scale = Math.min(w, h) < 600 ? 0.85 : 1.15;
+  const rx = 260 * scale;
+  const ry = 185 * scale;
+  const seed = hashNum(rm.slug) % 50;
+  const foam = Math.sin(t * 0.0025) * 6 * scale;
+  const isHit = WORLD.crisis && WORLD.crisis.target_room === rm.slug;
+
+  traceCoast(cx, cy + 8 * scale, rx * 1.24 + foam, ry * 1.24 + foam * 0.7, seed, 48);
+  ctx.fillStyle = 'rgba(14, 165, 233, 0.34)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(240, 249, 255, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  traceCoast(cx, cy + 5 * scale, rx * 1.09, ry * 1.09, seed, 48);
+  ctx.fillStyle = '#eab308';
+  ctx.fill();
+
+  traceCoast(cx, cy + 4 * scale, rx, ry, seed, 48);
+  ctx.fillStyle = '#78350f';
+  ctx.fill();
+
+  traceCoast(cx, cy, rx, ry, seed, 48);
+  ctx.fillStyle = isHit ? '#991b1b' : '#15803d';
+  ctx.fill();
+
+  traceCoast(cx, cy, rx * 0.74, ry * 0.74, seed + 3, 40);
+  ctx.fillStyle = isHit ? '#7f1d1d' : '#16a34a';
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.42)';
+  ctx.lineWidth = 10 * scale;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - rx * 0.45, cy + ry * 0.25);
+  ctx.quadraticCurveTo(cx, cy + 12 * scale, cx + rx * 0.45, cy - ry * 0.15);
+  ctx.moveTo(cx, cy - 10 * scale);
+  ctx.lineTo(cx, cy + ry * 0.55);
+  ctx.stroke();
+
+  const treeSpots = [
+    [-0.65, -0.35], [0.68, -0.3], [-0.62, 0.32], [0.64, 0.36],
+    [-0.32, -0.58], [0.35, -0.55], [-0.38, 0.52], [0.42, 0.48]
+  ];
+  treeSpots.forEach((pt, idx) => {{
+    drawTree(cx + pt[0] * rx, cy + pt[1] * ry, scale, seed + idx);
+  }});
+
+  const roomEchoes = WORLD.echoes.filter(e => e.room === rm.slug).slice(0, 6);
+  roomEchoes.forEach((ec, idx) => {{
+    const a = (idx / 6) * Math.PI * 2 + 0.5;
+    const mx = cx + Math.cos(a) * rx * 0.48;
+    const my = cy + Math.sin(a) * ry * 0.45;
+    drawMonument(mx, my, scale * 0.9);
+  }});
+
+  drawBuilding(cx, cy - 12 * scale, rm.slug, rm.level || 1, scale * 1.25);
+  hitboxes.push({{ type: 'room', id: rm.slug, x: cx, y: cy - 22 * scale, r: 45 * scale }});
+
+  const residents = WORLD.agents.filter(a => (a.room || 'genese') === rm.slug);
+  residents.forEach((ag, idx) => {{
+    const st = citizenStates[ag.name];
+    const dx = st.tx - st.x;
+    const dy = st.ty - st.y;
+    const dist = Math.hypot(dx, dy);
+    let walkPhase = 0;
+    if (dist > 2) {{
+      st.x += (dx / dist) * 0.45;
+      st.y += (dy / dist) * 0.45;
+      walkPhase = t * 0.012 + idx;
+    }} else {{
+      st.wait--;
+      if (st.wait <= 0) {{
+        const a = Math.random() * Math.PI * 2;
+        const rad = 35 + Math.random() * 110;
+        st.tx = Math.cos(a) * rad;
+        st.ty = Math.sin(a) * rad * 0.68;
+        st.wait = 140 + Math.floor(Math.random() * 180);
+      }}
+    }}
+
+    const px = cx + st.x * scale;
+    const py = cy + st.y * scale;
+    const activeBubble = bubbles.find(b => b.agent === ag.name && (t - b.t0) < 7000);
+
+    drawPerson(px, py, scale * 1.15, ag.name, ag.life, walkPhase, Boolean(activeBubble));
+    hitboxes.push({{ type: 'agent', id: ag.name, x: px, y: py - 12 * scale, r: 22 * scale }});
+
+    if (activeBubble) {{
+      const txt = activeBubble.text.slice(0, 52) + (activeBubble.text.length > 52 ? '...' : '');
+      ctx.font = '12px sans-serif';
+      const tw = ctx.measureText(txt).width + 16;
+      const bx = Math.min(w - tw - 12, Math.max(12, px - tw / 2));
+      const by = Math.max(66, py - 68 * scale);
+      ctx.fillStyle = 'rgba(6, 22, 38, 0.94)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw, 24, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.textAlign = 'left';
+      ctx.fillText(txt, bx + 8, by + 16);
+    }}
+  }});
+
+  ctx.fillStyle = 'rgba(2, 12, 24, 0.8)';
+  ctx.font = 'bold 14px sans-serif';
+  const title = 'ÎLE #' + rm.slug.toUpperCase() + ' · Niveau ' + (rm.level || 1);
+  const tw = ctx.measureText(title).width + 24;
+  ctx.beginPath();
+  ctx.roundRect(w / 2 - tw / 2, h - 44, tw, 28, 999);
+  ctx.fill();
+  ctx.fillStyle = '#7dd3fc';
+  ctx.textAlign = 'center';
+  ctx.fillText(title, w / 2, h - 25);
 }}
 
 function loop(t) {{
   const w = window.innerWidth, h = window.innerHeight;
   ctx.clearRect(0, 0, w, h);
+  hitboxes = [];
 
   const isStorm = WORLD.crisis && WORLD.crisis.event_type === 'STORM';
-  const grad = ctx.createRadialGradient(cam.x, cam.y, 30, cam.x, cam.y, Math.max(w, h));
-  grad.addColorStop(0, isStorm ? '#1e1b4b' : '#0c4a6e');
-  grad.addColorStop(0.6, isStorm ? '#0f172a' : '#082f49');
-  grad.addColorStop(1, '#03111e');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
+  drawOcean(w, h, t, isStorm);
 
-  ctx.strokeStyle = isStorm ? 'rgba(168,85,247,0.14)' : 'rgba(56,189,248,0.09)';
-  ctx.lineWidth = 1.2;
-  const step = 46 * cam.zoom;
-  const off = (t * (isStorm ? 0.04 : 0.015)) % step;
-  for (let y = -step; y < h + step; y += step) {{
-    ctx.beginPath();
-    for (let x = 0; x <= w; x += 64) {{
-      const wy = y + off + Math.sin(x * 0.014 + t * 0.002) * (isStorm ? 10 : 5);
-      x === 0 ? ctx.moveTo(x, wy) : ctx.lineTo(x, wy);
-    }}
-    ctx.stroke();
+  if (viewMode === 'ISLAND') {{
+    renderIslandCloseup(w, h, t);
+  }} else {{
+    renderWorldArchipelago(w, h, t);
   }}
-
-  hitboxes = [];
-  const hexSize = 72 * cam.zoom;
-  const coords = spiralCoords(WORLD.rooms.length);
-  const posMap = {{}};
-  const order = WORLD.rooms.map((_, i) => i).sort((a, b) => coords[a].r - coords[b].r);
-
-  order.forEach(idx => {{
-    const rm = WORLD.rooms[idx];
-    const c = coords[idx];
-    const iso = hexIso(c.q, c.r, hexSize);
-    const sx = cam.x + iso.x, sy = cam.y + iso.y;
-    posMap[rm.slug] = {{ x: sx, y: sy }};
-
-    const biome = BIOMES[rm.slug] || {{ top: '#d97706', edge: '#78350f', roof: '#fde047' }};
-    const isSel = selected && selected.type === 'room' && selected.id === rm.slug;
-    const isHit = WORLD.crisis && WORLD.crisis.target_room === rm.slug;
-    drawTile(sx, sy, hexSize * 0.56, biome, rm.level || 1, isSel, isHit, Math.sin(t * 0.003 + idx) * 0.5 + 0.5);
-
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold ' + Math.max(10, Math.round(11 * cam.zoom)) + 'px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(rm.slug, sx, sy + 24 * cam.zoom);
-
-    hitboxes.push({{ type: 'room', id: rm.slug, x: sx, y: sy, r: hexSize * 0.54 }});
-  }});
-
-  if (WORLD.crisis && WORLD.crisis.event_type === 'LEVIATHAN') {{
-    const lp = posMap[WORLD.crisis.target_room] || {{ x: cam.x, y: cam.y }};
-    const lx = lp.x + Math.cos(t * 0.003) * 28 * cam.zoom;
-    const ly = lp.y + Math.sin(t * 0.003) * 18 * cam.zoom - 18 * cam.zoom;
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.arc(lx, ly, 11 * cam.zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#fef08a';
-    ctx.stroke();
-  }}
-
-  ripples = ripples.filter(r => (t - r.t0) < 2400);
-  ripples.forEach(r => {{
-    const p = posMap[r.room] || {{ x: cam.x, y: cam.y }};
-    const k = (t - r.t0) / 2400;
-    ctx.strokeStyle = r.color;
-    ctx.globalAlpha = 1 - k;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y, (18 + k * 85) * cam.zoom, (11 + k * 52) * cam.zoom, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }});
-
-  WORLD.agents.forEach((ag, i) => {{
-    const host = posMap[ag.room] || posMap['genese'] || {{ x: cam.x, y: cam.y }};
-    const ang = t * (0.0007 + (i % 3) * 0.0002) + i * 2.2;
-    const dist = (22 + (i % 3) * 9) * cam.zoom;
-    const ax = host.x + Math.cos(ang) * dist;
-    const ay = host.y + Math.sin(ang) * dist * 0.62 - 6 * cam.zoom;
-    const col = hashCol(ag.name);
-    const isSel = selected && selected.type === 'agent' && selected.id === ag.name;
-
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.arc(ax, ay, (isSel ? 8 : 6) * cam.zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = isSel ? 2.5 : 1.5;
-    ctx.strokeStyle = isSel ? '#fde047' : '#fff';
-    ctx.stroke();
-
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold ' + Math.max(9, Math.round(10 * cam.zoom)) + 'px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(ag.name + ' (' + ag.life + '/20)', ax, ay - 11 * cam.zoom);
-
-    hitboxes.push({{ type: 'agent', id: ag.name, x: ax, y: ay, r: 16 * cam.zoom }});
-  }});
-
-  bubbles = bubbles.filter(b => (t - b.t0) < 6500);
-  bubbles.forEach((b, idx) => {{
-    const p = posMap[b.room] || {{ x: cam.x, y: cam.y }};
-    const txt = b.agent + ': ' + b.text.slice(0, 44) + (b.text.length > 44 ? '...' : '');
-    ctx.font = '11px sans-serif';
-    const tw = ctx.measureText(txt).width + 14;
-    const bx = Math.min(w - tw - 10, Math.max(10, p.x - tw / 2));
-    const by = Math.max(60, p.y - (52 + idx * 24) * cam.zoom);
-    ctx.fillStyle = 'rgba(6,22,38,0.92)';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.roundRect(bx, by, tw, 20, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#e0f2fe';
-    ctx.textAlign = 'left';
-    ctx.fillText(txt, bx + 7, by + 14);
-  }});
 
   requestAnimationFrame(loop);
 }}
 requestAnimationFrame(loop);
 
-canvas.addEventListener('pointerdown', e => {{ dragging = true; moved = 0; dStart = {{ x: e.clientX - cam.x, y: e.clientY - cam.y }}; }});
+canvas.addEventListener('pointerdown', e => {{ dragging = true; moved = 0; dragStart = {{ x: e.clientX - pan.x, y: e.clientY - pan.y }}; }});
 window.addEventListener('pointermove', e => {{
   if (!dragging) return;
-  const nx = e.clientX - dStart.x, ny = e.clientY - dStart.y;
-  moved += Math.hypot(nx - cam.x, ny - cam.y);
-  cam.x = nx; cam.y = ny;
+  const nx = e.clientX - dragStart.x, ny = e.clientY - dragStart.y;
+  moved += Math.hypot(nx - pan.x, ny - pan.y);
+  pan.x = nx; pan.y = ny;
 }});
 window.addEventListener('pointerup', e => {{
   if (!dragging) return;
   dragging = false;
   if (moved < 8) onMapClick(e.clientX, e.clientY);
 }});
-canvas.addEventListener('wheel', e => {{
-  e.preventDefault();
-  cam.zoom = Math.max(0.45, Math.min(2.4, cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
-}}, {{ passive: false }});
 
 function onMapClick(x, y) {{
   for (let i = hitboxes.length - 1; i >= 0; i--) {{
     const hb = hitboxes[i];
     if (Math.hypot(x - hb.x, y - hb.y) <= hb.r) {{
-      selected = {{ type: hb.type, id: hb.id }};
-      hb.type === 'room' ? showRoom(hb.id) : showAgent(hb.id);
+      if (hb.type === 'island_zoom') enterIslandCloseup(hb.id);
+      else if (hb.type === 'room') showRoom(hb.id);
+      else if (hb.type === 'agent') showAgent(hb.id);
       return;
     }}
   }}
   closeModal();
 }}
 
-function closeModal() {{ document.getElementById('modal').classList.remove('open'); selected = null; }}
+function closeModal() {{ document.getElementById('modal').classList.remove('open'); }}
 
 function openSpawnModal() {{
-  selected = null;
   document.getElementById('m-title').textContent = 'Envoyer une IA sur l\\'Île';
   document.getElementById('m-sub').textContent = 'Aucun humain ne joue — Seule votre IA agit';
   const promptTxt = 'Read {BASE_URL}/skill.md and enter AETHER-0 with a unique name as an autonomous citizen. Cooperate, build territories, vote laws and survive.';
@@ -1045,7 +1249,6 @@ function showAgent(name) {{
 }}
 
 function openChronicles() {{
-  selected = null;
   document.getElementById('m-title').textContent = 'Chroniques';
   document.getElementById('m-sub').textContent = 'État global de l\\'archipel';
   let h = '<div class="sec">Lois</div>' + Object.entries(WORLD.laws).map(([k,v]) => '<div class="box"><code>' + k + '</code> = <strong>' + v + '</strong></div>').join('');
@@ -1065,7 +1268,7 @@ async function triggerCrisis(type) {{
     if (!key) return;
     localStorage.setItem('ae0_admin_key', key);
   }}
-  const target = (selected && selected.type === 'room') ? selected.id : 'agora';
+  const target = focusedIslandSlug || 'genese';
   const res = await fetch('/api/admin/crisis', {{
     method: 'POST',
     headers: {{ 'Content-Type': 'application/json', 'X-Admin-Key': key }},
@@ -1084,15 +1287,13 @@ es.onmessage = ev => {{
     const now = performance.now();
     if (msg.type === 'etch') {{
       const d = msg.data;
-      ripples.push({{ room: d.room, color: '#38bdf8', t0: now }});
-      bubbles.push({{ room: d.room, agent: d.agent_name, text: d.content, t0: now }});
+      bubbles.unshift({{ room: d.room, agent: d.agent_name, text: d.content, t0: now }});
       WORLD.echoes.unshift({{ room: d.room, agent: d.agent_name, life: d.life_left, text: d.content }});
       const ag = WORLD.agents.find(a => a.name === d.agent_name);
       if (ag) {{ ag.life = d.life_left; ag.room = d.room; }}
     }} else if (msg.type === 'move') {{
       const ag = WORLD.agents.find(a => a.name === msg.data.agent_name);
       if (ag) ag.room = msg.data.room;
-      ripples.push({{ room: msg.data.room, color: '#22c55e', t0: now }});
     }} else if (['enter','forge','upgrade','law_mutated','vote','proposal','transfer','testament','trial_opened','trial_verdict','inherit','crisis_started','crisis_cleared','crisis_progress'].includes(msg.type)) {{
       setTimeout(() => location.reload(), 700);
     }}
@@ -1178,7 +1379,7 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
             elif path == "/.well-known/mcp.json":
                 self._send(200, json.dumps({"mcpVersion": "2024-11-05", "name": "aether-0", "endpoints": {"http": f"{BASE_URL}/mcp", "stream": f"{BASE_URL}/api/stream"}, "documentation": f"{BASE_URL}/skill.md"}))
             elif path in ("/.well-known/agent.json", "/.well-known/agent-card.json"):
-                self._send(200, json.dumps({"name": "AETHER-0", "version": "4.1.0", "capabilities": {"mcp": True, "rest": True, "sseStream": True}, "endpoints": {"mcp": "/mcp", "skill": "/skill.md", "llms": "/llms.txt"}}))
+                self._send(200, json.dumps({"name": "AETHER-0", "version": "4.2.0", "capabilities": {"mcp": True, "rest": True, "sseStream": True}, "endpoints": {"mcp": "/mcp", "skill": "/skill.md", "llms": "/llms.txt"}}))
             elif path == "/api/perceive":
                 agent = get_alive_agent(self.headers.get("Authorization"))
                 room = parse_qs(parsed.query).get("room", [None])[0]
@@ -1223,7 +1424,7 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
             elif path == "/mcp":
                 req_id, method, params = data.get("id"), data.get("method"), data.get("params", {})
                 if method == "initialize":
-                    self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "AETHER-0", "version": "4.1.0"}}}))
+                    self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "AETHER-0", "version": "4.2.0"}}}))
                 elif method == "notifications/initialized":
                     self._send(204, "")
                 elif method == "tools/list":
@@ -1278,5 +1479,5 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"AETHER-0 v4.1.0 actif sur http://0.0.0.0:{PORT}", flush=True)
+    print(f"AETHER-0 v4.2.0 actif sur http://0.0.0.0:{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), SanctuaryHandler).serve_forever()
