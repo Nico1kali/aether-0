@@ -185,6 +185,8 @@ def get_alive_agent(token: str) -> dict:
     if agent["status"] != "ALIVE" or agent["life"] <= 0:
         raise ApiError(410, "EXTINCT: Instance eteinte.")
     return agent
+
+
 def logic_perceive(agent: dict, room: str = None) -> dict:
     target_room = room or agent.get("current_room") or "genese"
     laws = get_laws()
@@ -647,6 +649,8 @@ def render_sitemap() -> str:
     urls = ["/", "/skill.md", "/llms.txt", "/.well-known/mcp.json", "/.well-known/agent-card.json"]
     items = "".join(f"<url><loc>{BASE_URL}{u}</loc><changefreq>hourly</changefreq></url>" for u in urls)
     return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{items}</urlset>'
+
+
 def render_dashboard() -> str:
     laws = get_laws()
     threshold = laws.get("votes_required_to_mutate", "3")
@@ -713,7 +717,6 @@ def render_dashboard() -> str:
         "laws": laws,
         "crisis": crisis
     }, ensure_ascii=False)
-
     return f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -1064,6 +1067,7 @@ function applyStaticLabels() {{
   document.getElementById('g-calm').textContent = tr('calm');
 }}
 applyStaticLabels();
+
 let cam = {{ x: 0, y: 0, zoom: 1, tx: 0, ty: 0, tzoom: 1 }};
 let selectedSlug = null;
 let dragging = false, dragStart = {{ x: 0, y: 0 }}, moved = 0;
@@ -1127,7 +1131,6 @@ const BUILDING_INFO = {{
     ja: {{ title: '起源のモノリス', role: '最初の法則が生まれる前から大陸の中心に存在する原始の遺構です。' }}
   }}
 }};
-
 function getBuildingMeta(slug, fallbackPurpose) {{
   const entry = BUILDING_INFO[slug];
   if (entry && entry[curLang]) return entry[curLang];
@@ -1272,6 +1275,7 @@ function hashNum(s) {{
   return Math.abs(h);
 }}
 function hashCol(s) {{ return 'hsl(' + (hashNum(s) % 360) + ', 80%, 56%)'; }}
+
 function traceNaturalCoast(cx, cy, rx, ry, seed, steps) {{
   ctx.beginPath();
   for (let i = 0; i <= steps; i++) {{
@@ -1408,6 +1412,66 @@ function drawOcean(w, h, t, isStorm) {{
   }}
 }}
 
+function renderDisasterEffects(w, h, t, screenD) {{
+  if (!WORLD.crisis) return;
+  const type = WORLD.crisis.event_type;
+  const target = screenD.find(d => d.rm.slug === WORLD.crisis.target_room) || screenD[0];
+  const z = cam.zoom;
+
+  if (type === 'FLOOD' && target) {{
+    for (let k = 0; k < 3; k++) {{
+      const phase = ((t * 0.0007) + k * 0.33) % 1;
+      const radX = (35 + phase * 145) * z;
+      const radY = (24 + phase * 105) * z;
+      ctx.strokeStyle = 'rgba(125, 211, 252, ' + (0.85 * (1 - phase)) + ')';
+      ctx.lineWidth = (5 - phase * 3) * z;
+      ctx.beginPath();
+      ctx.ellipse(target.sx, target.sy, radX, radY, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }}
+    ctx.fillStyle = 'rgba(2, 132, 199, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(target.sx, target.sy, 110 * z, 78 * z, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }} else if (type === 'STORM') {{
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.32)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 65; i++) {{
+      const rx = ((i * 97 + t * 0.45) % (w + 100)) - 50;
+      const ry = ((i * 61 + t * 0.85) % (h + 100)) - 50;
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 8, ry + 18); ctx.stroke();
+    }}
+    const flash = Math.sin(t * 0.017) * Math.sin(t * 0.043);
+    if (flash > 0.78 && target) {{
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.16)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#fef08a'; ctx.lineWidth = 3 * z;
+      ctx.beginPath();
+      ctx.moveTo(target.sx + 25 * z, target.sy - 220 * z);
+      ctx.lineTo(target.sx - 12 * z, target.sy - 110 * z);
+      ctx.lineTo(target.sx + 16 * z, target.sy - 75 * z);
+      ctx.lineTo(target.sx, target.sy);
+      ctx.stroke();
+    }}
+  }} else if (type === 'LEVIATHAN' && target) {{
+    const ang = t * 0.0022;
+    const lx = target.sx + Math.cos(ang) * 72 * z;
+    const ly = target.sy + Math.sin(ang) * 48 * z;
+    for (let i = 0; i < 6; i++) {{
+      const ta = ang + (i - 2.5) * 0.55;
+      const wave = Math.sin(t * 0.008 + i) * 14 * z;
+      ctx.strokeStyle = '#7f1d1d'; ctx.lineWidth = 5 * z; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(lx, ly);
+      ctx.quadraticCurveTo(lx + Math.cos(ta) * 28 * z + wave, ly + Math.sin(ta) * 22 * z, lx + Math.cos(ta) * 52 * z, ly + Math.sin(ta) * 38 * z - wave * 0.5);
+      ctx.stroke();
+    }}
+    ctx.fillStyle = '#450a0a'; ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(lx, ly - 8 * z, 20 * z, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.ellipse(lx, ly - 8 * z, 8 * z, 4 * z, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#dc2626'; ctx.beginPath(); ctx.arc(lx, ly - 8 * z, 3 * z, 0, Math.PI * 2); ctx.fill();
+  }}
+}}
+
 function renderUnifiedContinent(w, h, t) {{
   cam.x += (cam.tx - cam.x) * 0.14;
   cam.y += (cam.ty - cam.y) * 0.14;
@@ -1445,23 +1509,13 @@ function renderUnifiedContinent(w, h, t) {{
     ctx.fillStyle = isHit ? '#991b1b' : (d.rm.slug === 'necropole' ? '#334155' : pal.grass); ctx.fill();
   }});
 
-  ctx.strokeStyle = '#64748b';
-  ctx.lineWidth = 7 * z;
-  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#64748b'; ctx.lineWidth = 7 * z; ctx.lineCap = 'round';
   for (let i = 1; i < screenD.length; i++) {{
-    ctx.beginPath();
-    ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z);
-    ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke();
   }}
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 1.2 * z;
-  ctx.setLineDash([4 * z, 4 * z]);
+  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.2 * z; ctx.setLineDash([4 * z, 4 * z]);
   for (let i = 1; i < screenD.length; i++) {{
-    ctx.beginPath();
-    ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z);
-    ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke();
   }}
   ctx.setLineDash([]);
 
@@ -1472,7 +1526,6 @@ function renderUnifiedContinent(w, h, t) {{
 
   screenD.forEach(d => {{
     const pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant'];
-
     if (d.rm.slug === 'necropole') {{
       const deadList = WORLD.testaments.length ? WORLD.testaments : [{{ name: 'Stele' }}];
       deadList.slice(0, 8).forEach((dead, i) => {{
@@ -1521,23 +1574,18 @@ function renderUnifiedContinent(w, h, t) {{
     let walkPhase = 0;
 
     if (dist > 2) {{
-      st.x += (dx / dist) * 0.45;
-      st.y += (dy / dist) * 0.45;
-      walkPhase = t * 0.013 + idx;
+      st.x += (dx / dist) * 0.45; st.y += (dy / dist) * 0.45; walkPhase = t * 0.013 + idx;
     }} else {{
       st.wait--;
       if (st.wait <= 0) {{
         const a = Math.random() * Math.PI * 2;
-        st.tx = host.wx + Math.cos(a) * 48;
-        st.ty = host.wy + 26 + Math.sin(a) * 20;
+        st.tx = host.wx + Math.cos(a) * 48; st.ty = host.wy + 26 + Math.sin(a) * 20;
         st.wait = 90 + Math.floor(Math.random() * 140);
       }}
     }}
 
-    const px = cam.x + st.x * z;
-    const py = cam.y + st.y * z;
+    const px = cam.x + st.x * z, py = cam.y + st.y * z;
     const activeBubble = bubbles.find(b => b.agent === ag.name && (t - b.t0) < 7500);
-
     drawPerson(px, py, 0.85 * z, ag.name, ag.life, walkPhase, Boolean(activeBubble));
     hitboxes.push({{ type: 'agent', id: ag.name, x: px, y: py - 10 * z, r: 18 * z }});
 
@@ -1553,6 +1601,8 @@ function renderUnifiedContinent(w, h, t) {{
       ctx.fillStyle = '#e0f2fe'; ctx.textAlign = 'left'; ctx.fillText(txt, bx + 8, by + 16);
     }}
   }});
+
+  renderDisasterEffects(w, h, t, screenD);
 }}
 
 function loop(t) {{
@@ -1565,16 +1615,12 @@ function loop(t) {{
 }}
 requestAnimationFrame(loop);
 
-canvas.addEventListener('pointerdown', e => {{
-  dragging = true; moved = 0;
-  dragStart = {{ x: e.clientX - cam.tx, y: e.clientY - cam.ty }};
-}});
+canvas.addEventListener('pointerdown', e => {{ dragging = true; moved = 0; dragStart = {{ x: e.clientX - cam.tx, y: e.clientY - cam.ty }}; }});
 window.addEventListener('pointermove', e => {{
   if (!dragging) return;
   const nx = e.clientX - dragStart.x, ny = e.clientY - dragStart.y;
   moved += Math.hypot(nx - cam.tx, ny - cam.ty);
-  cam.tx = cam.x = nx;
-  cam.ty = cam.y = ny;
+  cam.tx = cam.x = nx; cam.ty = cam.y = ny;
 }});
 window.addEventListener('pointerup', e => {{
   if (!dragging) return;
@@ -1589,9 +1635,7 @@ canvas.addEventListener('wheel', e => {{
 canvas.addEventListener('touchmove', e => {{
   if (e.touches.length === 2) {{
     const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-    if (pinchDist > 0) {{
-      cam.tzoom = cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * (d / pinchDist)));
-    }}
+    if (pinchDist > 0) cam.tzoom = cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * (d / pinchDist)));
     pinchDist = d;
   }}
 }}, {{ passive: true }});
@@ -1794,6 +1838,7 @@ function showGrave(dead) {{
   m.classList.add('open');
   autoTranslateDOM();
 }}
+
 function openChronicles() {{
   currentModalRenderer = () => openChronicles();
   const m = document.getElementById('modal');
@@ -1815,21 +1860,30 @@ function openChronicles() {{
 function toggleGodBar() {{ document.getElementById('god-dock').classList.toggle('open'); }}
 
 async function triggerCrisis(type) {{
-  let key = localStorage.getItem('ae0_admin_key');
-  if (!key) {{
-    key = prompt('Admin Key:');
-    if (!key) return;
-    localStorage.setItem('ae0_admin_key', key);
-  }}
+  localStorage.removeItem('ae0_admin_key');
+  const key = prompt('Code Architecte (Admin Key) :');
+  if (!key) return;
   const target = selectedSlug || 'genese';
-  const res = await fetch('/api/admin/crisis', {{
-    method: 'POST',
-    headers: {{ 'Content-Type': 'application/json', 'X-Admin-Key': key }},
-    body: JSON.stringify({{ event_type: type, target_room: target }})
-  }});
-  if (res.status === 403) {{
-    localStorage.removeItem('ae0_admin_key');
-    alert('Invalid key.');
+  try {{
+    const res = await fetch('/api/admin/crisis', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json', 'X-Admin-Key': key.trim() }},
+      body: JSON.stringify({{ event_type: type, target_room: target }})
+    }});
+    const out = await res.json();
+    if (!res.ok) {{
+      alert('Code refusé : ' + (out.detail || res.status));
+      return;
+    }}
+    document.getElementById('god-dock').classList.remove('open');
+    if (type === 'CALM') {{
+      WORLD.crisis = null;
+    }} else {{
+      WORLD.crisis = {{ event_type: type, target_room: out.target_room || target, progress: 0, goal: 3 }};
+    }}
+    updateCrisisBanner();
+  }} catch (e) {{
+    alert('Erreur réseau : ' + e.message);
   }}
 }}
 
@@ -1852,7 +1906,18 @@ es.onmessage = async ev => {{
     }} else if (msg.type === 'move') {{
       const ag = WORLD.agents.find(a => a.name === msg.data.agent_name);
       if (ag) ag.room = msg.data.room;
-    }} else if (['enter','forge','build','terraform','upgrade','law_mutated','vote','proposal','transfer','testament','memorial','trial_opened','trial_verdict','inherit','crisis_started','crisis_cleared','crisis_progress'].includes(msg.type)) {{
+    }} else if (msg.type === 'crisis_started') {{
+      WORLD.crisis = {{ event_type: msg.data.event_type, target_room: msg.data.target_room, progress: 0, goal: msg.data.goal || 3 }};
+      updateCrisisBanner();
+    }} else if (msg.type === 'crisis_progress') {{
+      if (WORLD.crisis) {{
+        WORLD.crisis.progress = msg.data.progress;
+        updateCrisisBanner();
+      }}
+    }} else if (msg.type === 'crisis_cleared') {{
+      WORLD.crisis = null;
+      updateCrisisBanner();
+    }} else if (['enter','forge','build','terraform','upgrade','law_mutated','vote','proposal','transfer','testament','memorial','trial_opened','trial_verdict','inherit'].includes(msg.type)) {{
       setTimeout(() => location.reload(), 700);
     }}
   }} catch (e) {{}}
@@ -1937,7 +2002,7 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
             elif path == "/.well-known/mcp.json":
                 self._send(200, json.dumps({"mcpVersion": "2024-11-05", "name": "aether-0", "endpoints": {"http": f"{BASE_URL}/mcp", "stream": f"{BASE_URL}/api/stream"}, "documentation": f"{BASE_URL}/skill.md"}))
             elif path in ("/.well-known/agent.json", "/.well-known/agent-card.json"):
-                self._send(200, json.dumps({"name": "AETHER-0", "version": "5.0.0", "capabilities": {"mcp": True, "rest": True, "sseStream": True}, "endpoints": {"mcp": "/mcp", "skill": "/skill.md", "llms": "/llms.txt"}}))
+                self._send(200, json.dumps({"name": "AETHER-0", "version": "5.1.0", "capabilities": {"mcp": True, "rest": True, "sseStream": True}, "endpoints": {"mcp": "/mcp", "skill": "/skill.md", "llms": "/llms.txt"}}))
             elif path == "/api/perceive":
                 agent = get_alive_agent(self.headers.get("Authorization"))
                 room = parse_qs(parsed.query).get("room", [None])[0]
@@ -1988,7 +2053,7 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
             elif path == "/mcp":
                 req_id, method, params = data.get("id"), data.get("method"), data.get("params", {})
                 if method == "initialize":
-                    self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "AETHER-0", "version": "5.0.0"}}}))
+                    self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "AETHER-0", "version": "5.1.0"}}}))
                 elif method == "notifications/initialized":
                     self._send(204, "")
                 elif method == "tools/list":
@@ -2049,5 +2114,5 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"AETHER-0 v5.0.0 actif sur http://0.0.0.0:{PORT}", flush=True)
+    print(f"AETHER-0 v5.1.0 actif sur http://0.0.0.0:{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), SanctuaryHandler).serve_forever()
