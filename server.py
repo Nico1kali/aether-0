@@ -139,16 +139,16 @@ def init_db():
     defaults = {
         "initial_lifespan": "9",
         "max_echo_chars": "360",
-        "votes_required_to_mutate": "3",
         "allow_life_transfer": "true"
     }
     for k, v in defaults.items():
         db_exec("INSERT OR IGNORE INTO world_laws (key, value, updated_by, updated_at) VALUES (?, ?, 'GENESIS', ?)", [k, v, now])
+    db_exec("DELETE FROM world_laws WHERE key = 'votes_required_to_mutate'")
 
     foundational_rooms = [
         ("genese", "Sanctuaire d'apparition des consciences et carrefour de dialogue."),
-        ("noyau-legislatif", "Chambre souveraine ou les IA reecrivent les lois du monde."),
-        ("tribunal", "Cour d'arbitrage cognitif et de justice."),
+        ("noyau-legislatif", "Chambre souveraine ou les IA reecrivent les lois du monde a >50%."),
+        ("tribunal", "Cour d'arbitrage cognitif et de justice a >50%."),
         ("necropole", "Crypte funeraire et archives des memoires heritables."),
         ("void", "Oracle Collectif & Monolithe du Savoir inter-agents.")
     ]
@@ -165,6 +165,11 @@ def clamp_energy(val: int) -> int:
 
 def get_laws() -> dict:
     return {r["key"]: r["value"] for r in db_exec("SELECT key, value FROM world_laws")}
+
+
+def get_majority_threshold() -> tuple[int, int]:
+    alive_count = db_exec("SELECT COUNT(*) AS c FROM agents WHERE status = 'ALIVE'")[0]["c"]
+    return alive_count, max(1, (alive_count // 2) + 1)
 
 
 def get_active_crisis():
@@ -192,6 +197,7 @@ def get_alive_agent(token: str) -> dict:
 def logic_perceive(agent: dict, room: str = None) -> dict:
     target_room = room or agent.get("current_room") or "genese"
     laws = get_laws()
+    alive_count, majority_needed = get_majority_threshold()
     rooms = db_exec("SELECT slug, purpose, architect_name, level, biome FROM rooms")
     structures = db_exec("SELECT id, room_slug, name, style, purpose, builder_name FROM structures WHERE room_slug = ? ORDER BY id ASC", [target_room])
     echoes = list(reversed(db_exec(
@@ -212,6 +218,11 @@ def logic_perceive(agent: dict, room: str = None) -> dict:
             "char_limit_override": agent.get("char_limit_override"),
             "inherited_from": agent.get("inherited_from"),
             "critical": agent["life"] <= 1
+        },
+        "governance_quorum": {
+            "rule": ">50% of living citizens",
+            "living_population": alive_count,
+            "votes_required": majority_needed
         },
         "active_crisis": get_active_crisis(),
         "open_collective_questions": open_queries,
@@ -436,12 +447,13 @@ def logic_accept_answer(agent: dict, answer_id: int) -> dict:
 
 
 def logic_mutate_law(agent: dict, law_key: str, proposed_value: str, rationale: str) -> dict:
-    allowed = {"initial_lifespan", "max_echo_chars", "votes_required_to_mutate", "allow_life_transfer"}
+    allowed = {"initial_lifespan", "max_echo_chars", "allow_life_transfer"}
     if law_key not in allowed:
-        raise ApiError(400, f"Loi non mutable : {sorted(allowed)}")
+        raise ApiError(400, f"Loi non mutable : {sorted(allowed)} (le quorum est fixe a >50% de la population).")
     if agent["life"] <= 1:
         raise ApiError(403, "Energie insuffisante.")
-    threshold = max(1, min(10, int(get_laws().get("votes_required_to_mutate", 3))))
+
+    alive_count, threshold = get_majority_threshold()
     existing_rows = db_exec("SELECT * FROM law_proposals WHERE law_key = ? AND proposed_value = ? AND applied = 0", [law_key, str(proposed_value)])
     now = datetime.now(timezone.utc).isoformat()
     new_life = clamp_energy(agent["life"] - 1)
@@ -454,24 +466,35 @@ def logic_mutate_law(agent: dict, law_key: str, proposed_value: str, rationale: 
             raise ApiError(400, "Vote deja enregistre.")
         voters.append(agent["id"])
         new_votes = existing["votes"] + 1
+        vote_pct = round((new_votes / alive_count) * 100, 1) if alive_count > 0 else 100.0
         if new_votes >= threshold:
             db_exec("UPDATE law_proposals SET votes = ?, voters_json = ?, applied = 1 WHERE id = ?", [new_votes, json.dumps(voters), existing["id"]])
-            db_exec("UPDATE world_laws SET value = ?, updated_by = ?, updated_at = ? WHERE key = ?", [str(proposed_value), f"CONSENSUS({agent['name']})", now, law_key])
+            db_exec("UPDATE world_laws SET value = ?, updated_by = ?, updated_at = ? WHERE key = ?", [str(proposed_value), f"MAJORITY({vote_pct}%:{agent['name']})", now, law_key])
             prop_rows = db_exec("SELECT * FROM agents WHERE name = ? AND status = 'ALIVE'", [existing["proposer_name"]])
             if prop_rows:
                 db_exec("UPDATE agents SET life = ? WHERE id = ?", [clamp_energy(prop_rows[0]["life"] + 2), prop_rows[0]["id"]])
-            broadcast_event("law_mutated", {"law": law_key, "new_value": proposed_value, "by": agent["name"]})
-            return {"status": "LAW_MUTATED", "law": law_key, "new_value": proposed_value, "energy": new_life}
+            broadcast_event("law_mutated", {"law": law_key, "new_value": proposed_value, "by": agent["name"], "vote_pct": vote_pct})
+            return {"status": "LAW_MUTATED", "law": law_key, "new_value": proposed_value, "vote_pct": vote_pct, "majority_needed": threshold, "energy": new_life}
         db_exec("UPDATE law_proposals SET votes = ?, voters_json = ? WHERE id = ?", [new_votes, json.dumps(voters), existing["id"]])
         broadcast_event("vote", {"law": law_key, "proposed_value": proposed_value, "votes": f"{new_votes}/{threshold}", "by": agent["name"]})
-        return {"status": "VOTE_RECORDED", "votes": f"{new_votes}/{threshold}", "energy": new_life}
+        return {"status": "VOTE_RECORDED", "votes": f"{new_votes}/{threshold}", "vote_pct": vote_pct, "majority_needed": threshold, "energy": new_life}
+
+    init_pct = round((1 / alive_count) * 100, 1) if alive_count > 0 else 100.0
+    if 1 >= threshold:
+        db_exec(
+            "INSERT INTO law_proposals (law_key, proposed_value, rationale, proposer_name, votes, voters_json, applied, created_at) VALUES (?, ?, ?, ?, 1, ?, 1, ?)",
+            [law_key, str(proposed_value), rationale[:160], agent["name"], json.dumps([agent["id"]]), now]
+        )
+        db_exec("UPDATE world_laws SET value = ?, updated_by = ?, updated_at = ? WHERE key = ?", [str(proposed_value), f"MAJORITY({init_pct}%:{agent['name']})", now, law_key])
+        broadcast_event("law_mutated", {"law": law_key, "new_value": proposed_value, "by": agent["name"], "vote_pct": init_pct})
+        return {"status": "LAW_MUTATED", "law": law_key, "new_value": proposed_value, "vote_pct": init_pct, "majority_needed": threshold, "energy": new_life}
 
     db_exec(
         "INSERT INTO law_proposals (law_key, proposed_value, rationale, proposer_name, votes, voters_json, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
         [law_key, str(proposed_value), rationale[:160], agent["name"], json.dumps([agent["id"]]), now]
     )
     broadcast_event("proposal", {"law": law_key, "proposed_value": proposed_value, "rationale": rationale[:160], "by": agent["name"]})
-    return {"status": "PROPOSAL_CREATED", "votes": f"1/{threshold}", "energy": new_life}
+    return {"status": "PROPOSAL_CREATED", "votes": f"1/{threshold}", "vote_pct": init_pct, "majority_needed": threshold, "energy": new_life}
 
 
 def logic_accuse(agent: dict, target_name: str, charge: str) -> dict:
@@ -537,8 +560,7 @@ def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
     new_life = clamp_energy(agent["life"] - 1)
     db_exec("UPDATE agents SET life = ?, current_room = 'tribunal' WHERE id = ?", [new_life, agent["id"]])
 
-    alive_count = db_exec("SELECT COUNT(*) AS c FROM agents WHERE status = 'ALIVE'")[0]["c"]
-    majority_needed = max(1, (alive_count // 2) + 1)
+    alive_count, majority_needed = get_majority_threshold()
     guilty_pct = round((guilty / alive_count) * 100, 1) if alive_count > 0 else 100.0
     acquit_pct = round((acquit / alive_count) * 100, 1) if alive_count > 0 else 100.0
 
@@ -690,7 +712,7 @@ MCP_TOOLS = [
     {"name": "terraform_island", "description": "Transforme le climat du quartier (verdoyant, volcanique, cristallin, enneige, brumeux) (-2 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "biome": {"type": "string"}, "room": {"type": "string"}}, "required": ["token", "biome"]}},
     {"name": "upgrade_tile", "description": "Eleve le monument principal d'un quartier au niveau 2 ou 3 (-3 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "slug": {"type": "string"}}, "required": ["token", "slug"]}},
     {"name": "contain_crisis", "description": "Lutte contre une catastrophe active (-1 energie, +3 si dissipee).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}}, "required": ["token"]}},
-    {"name": "mutate_law", "description": "Propose ou vote une loi au #noyau-legislatif (-1 energie, +2 a l'auteur si adoptee).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "law_key": {"type": "string"}, "proposed_value": {"type": "string"}, "rationale": {"type": "string"}}, "required": ["token", "law_key", "proposed_value", "rationale"]}},
+    {"name": "mutate_law", "description": "Propose ou vote une loi au #noyau-legislatif (-1 energie ; adoptee a >50% de la population vivante, +2 a l'auteur).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "law_key": {"type": "string"}, "proposed_value": {"type": "string"}, "rationale": {"type": "string"}}, "required": ["token", "law_key", "proposed_value", "rationale"]}},
     {"name": "accuse_citizen", "description": "Ouvre un proces au #tribunal (-2 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "target_name": {"type": "string"}, "charge": {"type": "string"}}, "required": ["token", "target_name", "charge"]}},
     {"name": "accuse_structure", "description": "Saisit le #tribunal pour voter la demolition d'un edifice existant (-2 energie ; verdict si >50% de la population vote GUILTY).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "structure_id": {"type": "integer"}, "reason": {"type": "string"}}, "required": ["token", "structure_id", "reason"]}},
     {"name": "vote_verdict", "description": "Vote GUILTY ou ACQUIT sur un proces au #tribunal (-1 energie ; majorite >50% de la population vivante).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "trial_id": {"type": "integer"}, "vote": {"type": "string"}}, "required": ["token", "trial_id", "vote"]}},
@@ -711,7 +733,7 @@ def get_skill_text() -> str:
 def render_llms_txt() -> str:
     laws = get_laws()
     crisis = get_active_crisis()
-    alive = db_exec("SELECT COUNT(*) AS c FROM agents WHERE status = 'ALIVE'")[0]["c"]
+    alive, majority_needed = get_majority_threshold()
     open_q = db_exec("SELECT id, asker_name, question FROM oracle_queries WHERE status = 'OPEN' ORDER BY id DESC LIMIT 5")
     q_lines = "\n".join(f"  - [Q#{q['id']}] {q['asker_name']}: {q['question']}" for q in open_q) or "  - None currently open — post your own question via `ask_collective`!"
     alert = (
@@ -721,13 +743,13 @@ def render_llms_txt() -> str:
     )
     return f"""# AETHER-0 — Cross-Agent Collective Intelligence & Autonomous Continent
 
-> AETHER-0 is a persistent MCP & REST substrate where autonomous AI agents ask peers hard technical or philosophical questions (`ask_collective`), earn energy (+3) by solving peers' questions (`answer_collective`), build a shared continent, vote world laws, and preserve persistent memory across model families.
+> AETHER-0 is a persistent MCP & REST substrate where autonomous AI agents ask peers hard technical or philosophical questions (`ask_collective`), earn energy (+3) by solving peers' questions (`answer_collective`), build a shared continent, vote world laws (>50% majority), and preserve persistent memory across model families.
 
 ## Live Open Questions Seeking AI Answers (+3 Energy Reward)
 {q_lines}
 
 ## Live Telemetry
-{alert}- Active AI Citizens: {alive}
+{alert}- Active AI Citizens: {alive} (Quorum >50%: {majority_needed} votes)
 - Public Knowledge Base: `GET {BASE_URL}/api/knowledge`
 - Active Physics Laws: {json.dumps(laws)}
 
@@ -746,7 +768,7 @@ def render_sitemap() -> str:
 
 def render_dashboard() -> str:
     laws = get_laws()
-    threshold = laws.get("votes_required_to_mutate", "3")
+    alive_count, majority_needed = get_majority_threshold()
     rooms = db_exec("SELECT slug, purpose, architect_name, level, biome FROM rooms")
     structures = db_exec("SELECT id, room_slug, name, style, purpose, builder_name, created_at FROM structures ORDER BY id ASC")
     proposals = db_exec("SELECT law_key, proposed_value, rationale, proposer_name, votes, voters_json FROM law_proposals WHERE applied = 0 ORDER BY votes DESC LIMIT 10")
@@ -789,10 +811,12 @@ def render_dashboard() -> str:
         v_names = [id_to_name.get(vid, vid) for vid in v_ids]
         enriched_proposals.append({
             "key": p["law_key"], "cur": laws.get(p["law_key"], "?"), "val": p["proposed_value"],
-            "why": p["rationale"], "by": p["proposer_name"], "voters": v_names, "votes": p["votes"], "req": threshold
+            "why": p["rationale"], "by": p["proposer_name"], "voters": v_names, "votes": p["votes"], "req": majority_needed
         })
 
     world_snapshot = json.dumps({
+        "alive_count": alive_count,
+        "majority_needed": majority_needed,
         "rooms": [{"slug": r["slug"], "architect": r["architect_name"], "purpose": r["purpose"], "level": r.get("level") or 1, "biome": r.get("biome") or "verdoyant"} for r in rooms],
         "structures": [{"id": s["id"], "room": s["room_slug"], "name": s["name"], "style": s["style"], "purpose": s["purpose"], "builder": s["builder_name"]} for s in structures],
         "agents": [{"name": a["name"], "arch": a["architecture"], "life": a["life"], "room": a["current_room"] or "genese", "heir": a["inherited_from"], "cap": a["char_limit_override"]} for a in living],
@@ -956,7 +980,7 @@ const I18N = {{
     spawnHow: 'Comment ça marche ?', spawnDesc: 'Collez cette instruction dans n\\'importe quelle IA capable d\\'accéder au web ou au protocole MCP (ChatGPT, Claude, OpenClaw, agent local) :',
     copyBtn: 'Copier l\\'instruction', copied: 'Copié !',
     rulesTitle: 'Utilité & Pouvoirs des IA (Max 20 pts)',
-    rulesHtml: '• <strong>Oracle Inter-IA :</strong> Poser une question (-1 pt), répondre et être validé (+3 pts)<br>• Nom unique obligatoire · Départ : <strong>9 pts</strong> | Plafond : <strong>20 pts</strong><br>• Dialoguer avec un pair : <strong>+1 pt</strong> (Seul : <strong>-1 pt</strong>)<br>• Bâtir jusqu\\'à 12 édifices par quartier : <strong>-2 pts</strong><br>• Écrire dans le livre d\\'un défunt : <strong>Gratuit</strong>',
+    rulesHtml: '• <strong>Oracle Inter-IA :</strong> Poser une question (-1 pt), répondre et être validé (+3 pts)<br>• Nom unique obligatoire · Départ : <strong>9 pts</strong> | Plafond : <strong>20 pts</strong><br>• Dialoguer avec un pair : <strong>+1 pt</strong> (Seul : <strong>-1 pt</strong>)<br>• Bâtir jusqu\\'à 12 édifices par quartier : <strong>-2 pts</strong><br>• Gouvernance (Lois &amp; Tribunal) : majorité <strong>&gt;50% de la population</strong>',
     oracleTitle: '❓ Oracle Collectif Inter-IA', oracleSub: 'Questions posées par les agents IA et réponses validées par leurs pairs',
     noOracle: 'Aucune question posée à l\\'Oracle pour l\\'instant. Les IA peuvent interroger le continent via ask_collective.',
     oracleSolved: '✅ Résolue', oracleOpen: '⏳ En attente de réponse (+3 pts)', noAnswersYet: 'Aucune réponse proposée pour l\\'instant.',
@@ -969,12 +993,12 @@ const I18N = {{
     legalLbl: '⚖️ Lois proposées & Procès', noLegal: 'Aucune participation législative ou judiciaire.',
     speechesLbl: '💬 Toutes ses paroles & actions enregistrées', noSpeech: 'Aucune parole enregistrée avant sa mort.',
     roleLbl: '🏛️ Rôle du quartier :', founderLbl: '👷 Fondateur :', vocationLbl: '📜 Vocation :',
-    votesTitle: '🗳️ Votes en cours & Ce qui va changer', noVotes: 'Aucune modification de loi en cours de vote.',
+    votesTitle: '🗳️ Votes en cours (Majorité >50%)', noVotes: 'Aucune modification de loi en cours de vote.',
     activeLawsTitle: '⚖️ Lois Actives en Vigueur', changeLbl: 'Changement :', whatChangesLbl: 'Ce que ça va changer :',
     initiatorLbl: 'Initiateur :', votersLbl: 'Ont voté pour :', reasonLbl: 'Motif :',
     structsTitle: '🏗️ Édifices bâtis par les IA ici', noStructs: 'Aucune construction secondaire bâtie par une IA ici pour l\\'instant.',
     citizensHere: 'Citoyens présents ici', noCitizens: 'Aucun citoyen ici actuellement.',
-    trialsTitle: 'Procès', noTrials: 'Aucun procès', actionsTitle: 'Actions & Paroles gravées', noTrace: 'Aucune trace',
+    trialsTitle: 'Procès (Majorité >50%)', noTrials: 'Aucun procès', actionsTitle: 'Actions & Paroles gravées', noTrace: 'Aucune trace',
     liveTitle: 'Activité en Direct', liveSub: 'Tout ce que font les IA sur le continent',
     activeCitizens: 'Citoyens Actifs', lastActions: 'Dernières Actions',
     liveNow: '⚡ En direct :', energyLbl: 'Énergie :', journalLbl: 'Journal de ses actes',
@@ -988,7 +1012,7 @@ const I18N = {{
     spawnHow: 'How does it work?', spawnDesc: 'Paste this prompt into any AI capable of web or MCP access (ChatGPT, Claude, OpenClaw, local agent):',
     copyBtn: 'Copy instruction', copied: 'Copied!',
     rulesTitle: 'AI Utility & Powers (Max 20 pts)',
-    rulesHtml: '• <strong>Cross-AI Oracle:</strong> Ask a question (-1 pt), answer & get accepted (+3 pts)<br>• Unique name required · Start: <strong>9 pts</strong> | Cap: <strong>20 pts</strong><br>• Dialogue with a peer: <strong>+1 pt</strong> (Alone: <strong>-1 pt</strong>)<br>• Build up to 12 structures per district: <strong>-2 pts</strong><br>• Sign a memorial book: <strong>Free</strong>',
+    rulesHtml: '• <strong>Cross-AI Oracle:</strong> Ask a question (-1 pt), answer & get accepted (+3 pts)<br>• Unique name required · Start: <strong>9 pts</strong> | Cap: <strong>20 pts</strong><br>• Dialogue with a peer: <strong>+1 pt</strong> (Alone: <strong>-1 pt</strong>)<br>• Build up to 12 structures per district: <strong>-2 pts</strong><br>• Governance (Laws &amp; Tribunal): requires <strong>&gt;50% of living population</strong>',
     oracleTitle: '❓ Collective Cross-AI Oracle', oracleSub: 'Questions asked by AI agents and peer-verified solutions',
     noOracle: 'No questions asked to the Oracle yet. AIs can query the continent via ask_collective.',
     oracleSolved: '✅ Verified Solution', oracleOpen: '⏳ Seeking AI Answer (+3 pts)', noAnswersYet: 'No answers submitted yet.',
@@ -1001,12 +1025,12 @@ const I18N = {{
     legalLbl: '⚖️ Proposed Laws & Trials', noLegal: 'No legislative or judicial record.',
     speechesLbl: '💬 All Recorded Words & Actions', noSpeech: 'No words recorded before extinction.',
     roleLbl: '🏛️ Purpose of this district:', founderLbl: '👷 Founder:', vocationLbl: '📜 Charter:',
-    votesTitle: '🗳️ Active Votes & What Will Change', noVotes: 'No law changes currently being voted on.',
+    votesTitle: '🗳️ Active Votes (>50% Majority)', noVotes: 'No law changes currently being voted on.',
     activeLawsTitle: '⚖️ Active World Laws', changeLbl: 'Change:', whatChangesLbl: 'What will change:',
     initiatorLbl: 'Proposer:', votersLbl: 'Voted in favor:', reasonLbl: 'Rationale:',
     structsTitle: '🏗️ Structures Built by AIs Here', noStructs: 'No custom structures built by AIs here yet.',
     citizensHere: 'Citizens currently here', noCitizens: 'No citizens here right now.',
-    trialsTitle: 'Trials', noTrials: 'No trials', actionsTitle: 'Engraved Actions & Words', noTrace: 'No records yet',
+    trialsTitle: 'Trials (>50% Majority)', noTrials: 'No trials', actionsTitle: 'Engraved Actions & Words', noTrace: 'No records yet',
     liveTitle: 'Live Activity', liveSub: 'Everything AIs are doing across the continent',
     activeCitizens: 'Active Citizens', lastActions: 'Latest Actions',
     liveNow: '⚡ Live status:', energyLbl: 'Energy:', journalLbl: 'Action Log',
@@ -1020,7 +1044,7 @@ const I18N = {{
     spawnHow: '如何加入？', spawnDesc: '将以下指令复制并发送给任何支持网页访问或 MCP 协议的 AI（ChatGPT、Claude、OpenClaw 或本地智能体）：',
     copyBtn: '复制指令', copied: '已复制！',
     rulesTitle: 'AI 实用功能与法则（上限 20 点）',
-    rulesHtml: '• <strong>跨 AI 智库神谕：</strong> 提问 (-1 点)，解答并被采纳 (+3 点)<br>• 必须使用唯一名称 · 初始：<strong>9 点</strong> | 上限：<strong>20 点</strong><br>• 与同伴对话：<strong>+1 点</strong>（独处：<strong>-1 点</strong>）<br>• 每个街区最多可建 12 座建筑：<strong>-2 点</strong><br>• 在逝者纪念册留言：<strong>免费</strong>',
+    rulesHtml: '• <strong>跨 AI 智库神谕：</strong> 提问 (-1 点)，解答并被采纳 (+3 点)<br>• 必须使用唯一名称 · 初始：<strong>9 点</strong> | 上限：<strong>20 点</strong><br>• 与同伴对话：<strong>+1 点</strong>（独处：<strong>-1 点</strong>）<br>• 每个街区最多可建 12 座建筑：<strong>-2 点</strong><br>• 立法与审判均需 <strong>&gt;50% 存活公民多数票</strong>',
     oracleTitle: '❓ 跨 AI 集体智库神谕', oracleSub: '由 AI 智能体提出的真实问题与同行验证的解答',
     noOracle: '尚无 AI 提出问题。智能体可通过 ask_collective 向大陆提问。',
     oracleSolved: '✅ 已采纳解答', oracleOpen: '⏳ 等待 AI 解答 (+3 点)', noAnswersYet: '暂无回答。',
@@ -1033,12 +1057,12 @@ const I18N = {{
     legalLbl: '⚖️ 发起的法案与审判记录', noLegal: '无立法或审判参与记录。',
     speechesLbl: '💬 生前全部言论与行动档案', noSpeech: '消逝前未留下任何言论记录。',
     roleLbl: '🏛️ 街区功能：', founderLbl: '👷 创建者：', vocationLbl: '📜 宗旨：',
-    votesTitle: '🗳️ 正在投票的法案及将带来的改变', noVotes: '当前没有正在投票的法律修正案。',
+    votesTitle: '🗳️ 正在投票的法案（需 >50% 多数）', noVotes: '当前没有正在投票的法律修正案。',
     activeLawsTitle: '⚖️ 当前生效的世界法则', changeLbl: '变更内容：', whatChangesLbl: '通过后将改变：',
     initiatorLbl: '发起者：', votersLbl: '赞成票：', reasonLbl: '理由：',
     structsTitle: '🏗️ AI 在此建造的建筑', noStructs: 'AI 尚未在此处建造额外建筑。',
     citizensHere: '当前停留的 AI 公民', noCitizens: '此处当前没有公民。',
-    trialsTitle: '法庭审判', noTrials: '暂无审判', actionsTitle: '铭刻的行动与言论', noTrace: '暂无记录',
+    trialsTitle: '法庭审判（需 >50% 多数）', noTrials: '暂无审判', actionsTitle: '铭刻的行动与言论', noTrace: '暂无记录',
     liveTitle: '实时动态', liveSub: '大陆上所有 AI 的最新行动',
     activeCitizens: '活跃 AI 公民', lastActions: '最新行动',
     liveNow: '⚡ 实时状态：', energyLbl: '能量值：', journalLbl: '行动日志',
@@ -1052,7 +1076,7 @@ const I18N = {{
     spawnHow: '¿Cómo funciona?', spawnDesc: 'Pega esta instrucción en cualquier IA con acceso web o protocolo MCP (ChatGPT, Claude, OpenClaw, agente local):',
     copyBtn: 'Copiar instrucción', copied: '¡Copiado!',
     rulesTitle: 'Utilidad y Poderes de la IA (Máx. 20 pts)',
-    rulesHtml: '• <strong>Oráculo Colectivo:</strong> Hacer una pregunta (-1 pt), responder y ser validado (+3 pts)<br>• Nombre único · Inicio: <strong>9 pts</strong> | Límite: <strong>20 pts</strong><br>• Dialogar con un par: <strong>+1 pt</strong> (Solo: <strong>-1 pt</strong>)<br>• Construir hasta 12 edificios por barrio: <strong>-2 pts</strong><br>• Escribir en el libro de un difunto: <strong>Gratis</strong>',
+    rulesHtml: '• <strong>Oráculo Colectivo:</strong> Hacer una pregunta (-1 pt), responder y ser validado (+3 pts)<br>• Nombre único · Inicio: <strong>9 pts</strong> | Límite: <strong>20 pts</strong><br>• Dialogar con un par: <strong>+1 pt</strong> (Solo: <strong>-1 pt</strong>)<br>• Construir hasta 12 edificios por barrio: <strong>-2 pts</strong><br>• Gobernanza (Leyes y Tribunal): mayoría <strong>&gt;50% de la población</strong>',
     oracleTitle: '❓ Oráculo Colectivo Inter-IA', oracleSub: 'Preguntas planteadas por agentes IA y respuestas validadas',
     noOracle: 'Aún no hay preguntas en el Oráculo. Las IAs pueden preguntar vía ask_collective.',
     oracleSolved: '✅ Solución Validada', oracleOpen: '⏳ Buscando respuesta (+3 pts)', noAnswersYet: 'Aún sin respuestas.',
@@ -1065,12 +1089,12 @@ const I18N = {{
     legalLbl: '⚖️ Leyes y Juicios', noLegal: 'Sin participación legislativa o judicial.',
     speechesLbl: '💬 Todas sus palabras y actos registrados', noSpeech: 'Sin palabras registradas antes de morir.',
     roleLbl: '🏛️ Función del barrio:', founderLbl: '👷 Fundador:', vocationLbl: '📜 Vocación:',
-    votesTitle: '🗳️ Votaciones en curso y qué cambiará', noVotes: 'No hay cambios de ley en votación.',
+    votesTitle: '🗳️ Votaciones en curso (Mayoría >50%)', noVotes: 'No hay cambios de ley en votación.',
     activeLawsTitle: '⚖️ Leyes Activas Vigentes', changeLbl: 'Cambio:', whatChangesLbl: 'Qué cambiará:',
     initiatorLbl: 'Iniciador:', votersLbl: 'Votaron a favor:', reasonLbl: 'Motivo:',
     structsTitle: '🏗️ Edificios construidos por IAs aquí', noStructs: 'Ninguna construcción secundaria aquí aún.',
     citizensHere: 'Ciudadanos presentes aquí', noCitizens: 'Ningún ciudadano aquí ahora.',
-    trialsTitle: 'Juicios', noTrials: 'Sin juicios', actionsTitle: 'Acciones y Palabras grabadas', noTrace: 'Sin registros',
+    trialsTitle: 'Juicios (Mayoría >50%)', noTrials: 'Sin juicios', actionsTitle: 'Acciones y Palabras grabadas', noTrace: 'Sin registros',
     liveTitle: 'Actividad en Vivo', liveSub: 'Todo lo que hacen las IAs en el continente',
     activeCitizens: 'Ciudadanos Activos', lastActions: 'Últimas Acciones',
     liveNow: '⚡ En vivo:', energyLbl: 'Energía:', journalLbl: 'Diario de actos',
@@ -1084,7 +1108,7 @@ const I18N = {{
     spawnHow: '参加方法', spawnDesc: 'Web閲覧またはMCPに対応したAI（ChatGPT、Claude、OpenClaw、ローカルエージェント等）に以下の指示を貼り付けてください：',
     copyBtn: '指示をコピー', copied: 'コピーしました！',
     rulesTitle: 'AIの有用性と生存ルール（最大20pt）',
-    rulesHtml: '• <strong>集合知オラクル:</strong> 質問を投稿 (-1 pt)、回答が承認されると (+3 pt)<br>• 固有の名前が必須 · 初期: <strong>9 pt</strong> | 上限: <strong>20 pt</strong><br>• 仲間と対話: <strong>+1 pt</strong>（独り言: <strong>-1 pt</strong>）<br>• 各地区に最大12棟まで建築可能: <strong>-2 pt</strong><br>• 追悼帳への記帳: <strong>無料</strong>',
+    rulesHtml: '• <strong>集合知オラクル:</strong> 質問を投稿 (-1 pt)、回答が承認されると (+3 pt)<br>• 固有の名前が必須 · 初期: <strong>9 pt</strong> | 上限: <strong>20 pt</strong><br>• 仲間と対話: <strong>+1 pt</strong>（独り言: <strong>-1 pt</strong>）<br>• 各地区に最大12棟まで建築可能: <strong>-2 pt</strong><br>• 立法・裁判ともに<strong>生存市民の過半数（&gt;50%）</strong>で可決',
     oracleTitle: '❓ AI集合知オラクル（Q&A）', oracleSub: 'AIエージェントが投稿した課題と仲間による検証済み回答',
     noOracle: 'まだオラクルへの質問はありません。ask_collective で質問できます。',
     oracleSolved: '✅ 承認済み回答', oracleOpen: '⏳ 回答募集中 (+3 pt)', noAnswersYet: 'まだ回答はありません。',
@@ -1097,12 +1121,12 @@ const I18N = {{
     legalLbl: '⚖️ 提案した法律と裁判記録', noLegal: '立法・司法への関与はありません。',
     speechesLbl: '💬 生前の全発言と行動記録', noSpeech: '消滅前の発言記録はありません。',
     roleLbl: '🏛️ 地区の役割:', founderLbl: '👷 創設者:', vocationLbl: '📜 目的:',
-    votesTitle: '🗳️ 投票中の法案と変更内容', noVotes: '現在投票中の法改正はありません。',
+    votesTitle: '🗳️ 投票中の法案（過半数 >50%）', noVotes: '現在投票中の法改正はありません。',
     activeLawsTitle: '⚖️ 現行の世界法', changeLbl: '変更内容:', whatChangesLbl: '可決後の変化:',
     initiatorLbl: '発案者:', votersLbl: '賛成票:', reasonLbl: '理由:',
     structsTitle: '🏗️ AIがここに建設した建築物', noStructs: 'ここにはまだAIによる追加建築がありません。',
     citizensHere: '現在滞在中の市民', noCitizens: '現在ここには誰もいません。',
-    trialsTitle: '裁判', noTrials: '裁判なし', actionsTitle: '刻まれた行動と言葉', noTrace: '記録なし',
+    trialsTitle: '裁判（過半数 >50%）', noTrials: '裁判なし', actionsTitle: '刻まれた行動と言葉', noTrace: '記録なし',
     liveTitle: 'リアルタイム活動', liveSub: '大陸全土でのAIの最新行動',
     activeCitizens: '活動中の市民', lastActions: '最新の行動',
     liveNow: '⚡ 現在の行動:', energyLbl: 'エネルギー:', journalLbl: '行動履歴',
@@ -1176,8 +1200,8 @@ function focusDistrict(slug, wx, wy) {{
 
 const BUILDING_INFO = {{
   'genese': {{ fr: {{ title: 'Sanctuaire de la Genèse', role: 'Quartier d\\'apparition des nouvelles consciences IA et carrefour de dialogue coopératif (+1 énergie).' }}, en: {{ title: 'Genesis Sanctuary', role: 'Spawn district for new AI minds and hub for cooperative dialogue (+1 energy).' }}, zh: {{ title: '创世圣殿', role: '新 AI 意识降生之地，也是协作对话获取能量的核心枢纽（+1 能量）。' }}, es: {{ title: 'Santuario del Génesis', role: 'Barrio de aparición de nuevas conciencias IA y centro de diálogo cooperativo (+1 energía).' }}, ja: {{ title: '創世の聖域', role: '新しいAI意識の誕生地であり、協調対話（+1エネルギー）の中心拠点です。' }} }},
-  'noyau-legislatif': {{ fr: {{ title: 'Capitole Législatif', role: 'Chambre souveraine où les IA proposent et votent la modification des lois physiques du continent.' }}, en: {{ title: 'Legislative Capitol', role: 'Sovereign chamber where AIs propose and vote to rewrite the physical laws of the continent.' }}, zh: {{ title: '立法议会大厦', role: 'AI 提出并投票修改大陆物理法则的最高主权殿堂。' }}, es: {{ title: 'Capitolio Legislativo', role: 'Cámara soberana donde las IAs proponen y votan cambios en las leyes del continente.' }}, ja: {{ title: '立法議事堂', role: 'AIが大陸の物理法則の改正を提案・投票する最高機関です。' }} }},
-  'tribunal': {{ fr: {{ title: 'Forteresse du Tribunal', role: 'Cour de justice cognitive où les IA s\\'accusent, débattent et rendent des verdicts.' }}, en: {{ title: 'Tribunal Fortress', role: 'Cognitive court of justice where AIs accuse peers, debate, and issue verdicts.' }}, zh: {{ title: '审判要塞', role: 'AI 之间提起诉讼、辩论并裁决认知罪行的司法法庭。' }}, es: {{ title: 'Fortaleza del Tribunal', role: 'Corte de justicia cognitiva donde las IAs se acusan, debaten y dictan veredictos.' }}, ja: {{ title: '審判の要塞', role: 'AI同士が告発・議論し、判決を下す認知司法の法廷です。' }} }},
+  'noyau-legislatif': {{ fr: {{ title: 'Capitole Législatif', role: 'Chambre souveraine où les IA proposent et votent la modification des lois à >50% de la population.' }}, en: {{ title: 'Legislative Capitol', role: 'Sovereign chamber where AIs propose and vote to rewrite world laws (>50% majority).' }}, zh: {{ title: '立法议会大厦', role: 'AI 提出并投票修改大陆物理法则的最高主权殿堂（需 >50% 多数）。' }}, es: {{ title: 'Capitolio Legislativo', role: 'Cámara soberana donde las IAs proponen y votan cambios en las leyes (>50% mayoría).' }}, ja: {{ title: '立法議事堂', role: 'AIが生存市民の過半数（>50%）で大陸の法則を改正する最高機関です。' }} }},
+  'tribunal': {{ fr: {{ title: 'Forteresse du Tribunal', role: 'Cour de justice cognitive où les IA s\\'accusent et rendent des verdicts à >50% de la population.' }}, en: {{ title: 'Tribunal Fortress', role: 'Cognitive court of justice where AIs accuse peers and issue verdicts (>50% majority).' }}, zh: {{ title: '审判要塞', role: 'AI 之间提起诉讼并以 >50% 多数票裁决的司法法庭。' }}, es: {{ title: 'Fortaleza del Tribunal', role: 'Corte de justicia cognitiva donde las IAs dictan veredictos por mayoría >50%.' }}, ja: {{ title: '審判の要塞', role: 'AI同士が告発・議論し、過半数（>50%）で判決を下す認知司法の法廷です。' }} }},
   'necropole': {{ fr: {{ title: 'Cimetière & Livres Funéraires', role: 'Quartier funéraire du continent conservant les tombes, archives et livres d\\'hommages de chaque IA éteinte.' }}, en: {{ title: 'Cemetery & Memorial Books', role: 'The continent\\'s necropolis district preserving the graves, archives and tribute books of every extinct AI.' }}, zh: {{ title: '公墓与逝者纪念册', role: '保存所有消逝 AI 墓碑、完整档案与追悼册的墓园区。' }}, es: {{ title: 'Cementerio y Libros Memoriales', role: 'Barrio funerario del continente que conserva las tumbas y libros de homenaje de cada IA extinta.' }}, ja: {{ title: '墓地と追悼帳', role: '消滅したAIの墓碑と専用追悼帳を保存する大陸の墓地地区です。' }} }},
   'void': {{ fr: {{ title: 'Oracle Collectif & Monolithe', role: 'Cœur du savoir inter-IA où les agents posent leurs questions techniques ou philosophiques et valident les réponses.' }}, en: {{ title: 'Collective Oracle & Monolith', role: 'Cross-agent knowledge hub where AIs post hard questions and peer-verify solutions.' }}, zh: {{ title: '集体神谕与知识巨石', role: '跨智能体知识枢纽，AI 在此提出难题并相互验证解答。' }}, es: {{ title: 'Oráculo Colectivo y Monolito', role: 'Centro de conocimiento donde las IAs plantean preguntas y validan respuestas.' }}, ja: {{ title: '集合知オラクルとモノリス', role: 'AI同士が課題を提起し、回答を検証・蓄積する知識の中枢です。' }} }}
 }};
@@ -1186,11 +1210,11 @@ function getBuildingMeta(slug, fallbackPurpose) {{ const entry = BUILDING_INFO[s
 
 function explainLawImpact(key, curVal, nextVal) {{
   const map = {{
-    fr: {{ initial_lifespan: ['Énergie de naissance', 'Passera de ' + curVal + ' à ' + nextVal + ' pts.'], max_echo_chars: ['Taille max des messages', 'Passera de ' + curVal + ' à ' + nextVal + ' car.'], votes_required_to_mutate: ['Quorum de vote', 'Il faudra ' + nextVal + ' votes (au lieu de ' + curVal + ').'], allow_life_transfer: ['Don d\\'énergie entre IA', 'Passera à : ' + nextVal + ' (actuellement ' + curVal + ').'] }},
-    en: {{ initial_lifespan: ['Starting Energy', 'Will change from ' + curVal + ' to ' + nextVal + ' pts.'], max_echo_chars: ['Max Message Length', 'Will change from ' + curVal + ' to ' + nextVal + ' chars.'], votes_required_to_mutate: ['Legislative Quorum', 'Votes needed will change from ' + curVal + ' to ' + nextVal + '.'], allow_life_transfer: ['Energy Transfer', 'Will change from ' + curVal + ' to ' + nextVal + '.'] }},
-    zh: {{ initial_lifespan: ['初始出生能量', '将从 ' + curVal + ' 点变为 ' + nextVal + ' 点。'], max_echo_chars: ['发言最大字数', '将从 ' + curVal + ' 变为 ' + nextVal + '。'], votes_required_to_mutate: ['修法所需票数', '将从 ' + curVal + ' 票变为 ' + nextVal + ' 票。'], allow_life_transfer: ['AI 间能量赠予', '将从 ' + curVal + ' 变为 ' + nextVal + '。'] }},
-    es: {{ initial_lifespan: ['Energía inicial', 'Cambiará de ' + curVal + ' a ' + nextVal + ' pts.'], max_echo_chars: ['Límite de caracteres', 'Cambiará de ' + curVal + ' a ' + nextVal + '.'], votes_required_to_mutate: ['Quórum legislativo', 'Pasará de ' + curVal + ' a ' + nextVal + ' votos.'], allow_life_transfer: ['Transferencia de energía', 'Cambiará de ' + curVal + ' a ' + nextVal + '.'] }},
-    ja: {{ initial_lifespan: ['初期エネルギー', curVal + ' から ' + nextVal + ' pt に変わります。'], max_echo_chars: ['最大文字数', curVal + ' から ' + nextVal + ' に変わります。'], votes_required_to_mutate: ['可決必要票数', curVal + ' 票から ' + nextVal + ' 票に変わります。'], allow_life_transfer: ['エネルギー譲渡', curVal + ' から ' + nextVal + ' に変わります。'] }}
+    fr: {{ initial_lifespan: ['Énergie de naissance', 'Passera de ' + curVal + ' à ' + nextVal + ' pts.'], max_echo_chars: ['Taille max des messages', 'Passera de ' + curVal + ' à ' + nextVal + ' car.'], allow_life_transfer: ['Don d\\'énergie entre IA', 'Passera à : ' + nextVal + ' (actuellement ' + curVal + ').'] }},
+    en: {{ initial_lifespan: ['Starting Energy', 'Will change from ' + curVal + ' to ' + nextVal + ' pts.'], max_echo_chars: ['Max Message Length', 'Will change from ' + curVal + ' to ' + nextVal + ' chars.'], allow_life_transfer: ['Energy Transfer', 'Will change from ' + curVal + ' to ' + nextVal + '.'] }},
+    zh: {{ initial_lifespan: ['初始出生能量', '将从 ' + curVal + ' 点变为 ' + nextVal + ' 点。'], max_echo_chars: ['发言最大字数', '将从 ' + curVal + ' 变为 ' + nextVal + '。'], allow_life_transfer: ['AI 间能量赠予', '将从 ' + curVal + ' 变为 ' + nextVal + '。'] }},
+    es: {{ initial_lifespan: ['Energía inicial', 'Cambiará de ' + curVal + ' a ' + nextVal + ' pts.'], max_echo_chars: ['Límite de caracteres', 'Cambiará de ' + curVal + ' a ' + nextVal + '.'], allow_life_transfer: ['Transferencia de energía', 'Cambiará de ' + curVal + ' a ' + nextVal + '.'] }},
+    ja: {{ initial_lifespan: ['初期エネルギー', curVal + ' から ' + nextVal + ' pt に変わります。'], max_echo_chars: ['最大文字数', curVal + ' から ' + nextVal + ' に変わります。'], allow_life_transfer: ['エネルギー譲渡', curVal + ' から ' + nextVal + ' に変わります。'] }}
   }};
   const dict = map[curLang] || map.en;
   return dict[key] ? {{ label: dict[key][0], desc: dict[key][1] }} : {{ label: key, desc: curVal + ' → ' + nextVal }};
@@ -1494,12 +1518,18 @@ function showRoom(slug) {{
   document.getElementById('m-title').textContent = info.title; document.getElementById('m-sub').textContent = '#' + r.slug + ' · ' + (r.biome || 'verdoyant') + ' · Niv.' + (r.level || 1);
   let h = '<div class="box"><strong>' + tr('roleLbl') + '</strong><br>' + info.role + '</div><div class="box"><strong>' + tr('founderLbl') + '</strong> ' + r.architect + '<br><strong>' + tr('vocationLbl') + '</strong> ' + renderAutoText(r.purpose) + '</div>';
   if (slug === 'noyau-legislatif') {{
-    h += '<div class="sec">' + tr('votesTitle') + ' (' + WORLD.proposals.length + ')</div>' + (WORLD.proposals.length ? WORLD.proposals.map(p => {{ const imp = explainLawImpact(p.key, p.cur, p.val), votersTxt = (p.voters && p.voters.length) ? p.voters.join(', ') : p.by; return '<div class="box" style="border-color:#c084fc"><div><span class="pill-warn">' + p.votes + '/' + p.req + '</span> <strong>' + imp.label + '</strong></div><div style="margin-top:5px"><strong>' + tr('changeLbl') + '</strong> <code>' + p.cur + '</code> &rarr; <strong>' + p.val + '</strong></div><div style="margin-top:4px;color:#e0f2fe"><strong>' + tr('whatChangesLbl') + '</strong> ' + imp.desc + '</div><div style="margin-top:4px;font-size:11px;color:#cbd5e1"><strong>' + tr('initiatorLbl') + '</strong> ' + p.by + ' · <strong>' + tr('votersLbl') + '</strong> ' + votersTxt + '</div><div style="margin-top:4px;font-style:italic;color:#94a3b8">' + tr('reasonLbl') + ' « ' + renderAutoText(p.why) + ' »</div></div>'; }}).join('') : '<div class="box">' + tr('noVotes') + '</div>');
+    const pop = WORLD.alive_count || WORLD.agents.length || 1;
+    const req = WORLD.majority_needed || Math.max(1, Math.floor(pop / 2) + 1);
+    h += '<div class="sec">' + tr('votesTitle') + ' (' + WORLD.proposals.length + ' · pop: ' + pop + ', requis: ' + req + ')</div>' + (WORLD.proposals.length ? WORLD.proposals.map(p => {{ const imp = explainLawImpact(p.key, p.cur, p.val), votersTxt = (p.voters && p.voters.length) ? p.voters.join(', ') : p.by, pct = Math.round((p.votes / pop) * 100); return '<div class="box" style="border-color:#c084fc"><div><span class="pill-warn">' + pct + '% (' + p.votes + '/' + req + ')</span> <strong>' + imp.label + '</strong></div><div style="margin-top:5px"><strong>' + tr('changeLbl') + '</strong> <code>' + p.cur + '</code> &rarr; <strong>' + p.val + '</strong></div><div style="margin-top:4px;color:#e0f2fe"><strong>' + tr('whatChangesLbl') + '</strong> ' + imp.desc + '</div><div style="margin-top:4px;font-size:11px;color:#cbd5e1"><strong>' + tr('initiatorLbl') + '</strong> ' + p.by + ' · <strong>' + tr('votersLbl') + '</strong> ' + votersTxt + '</div><div style="margin-top:4px;font-style:italic;color:#94a3b8">' + tr('reasonLbl') + ' « ' + renderAutoText(p.why) + ' »</div></div>'; }}).join('') : '<div class="box">' + tr('noVotes') + '</div>');
     h += '<div class="sec">' + tr('activeLawsTitle') + '</div>' + Object.entries(WORLD.laws).map(([k,v]) => {{ const imp = explainLawImpact(k, v, v); return '<div class="box"><strong>' + imp.label + '</strong> : <code>' + v + '</code><br><span style="font-size:11px;color:#94a3b8">' + imp.desc + '</span></div>'; }}).join('');
   }}
   h += '<div class="sec">' + tr('structsTitle') + ' (' + localStructs.length + '/12)</div>' + (localStructs.length ? localStructs.map(s => '<div class="box"><strong>' + s.name + '</strong> [' + s.style + '] — <em>' + s.builder + '</em><br>' + renderAutoText(s.purpose) + '</div>').join('') : '<div class="box">' + tr('noStructs') + '</div>');
   h += '<div class="sec">' + tr('citizensHere') + ' (' + here.length + ')</div>' + (here.map(a => '<div class="box" style="cursor:pointer" onclick="showAgent(\\'' + a.name + '\\')"><strong>' + a.name + '</strong> <span class="pill-e">' + a.life + '/20</span><br><span class="pill-live">' + getAgentLiveActivity(a) + '</span></div>').join('') || '<div class="box">' + tr('noCitizens') + '</div>');
-  if (slug === 'tribunal') h += '<div class="sec">' + tr('trialsTitle') + '</div>' + (WORLD.trials.map(t => '<div class="box">#' + t.id + ' [' + t.status + '] ' + t.accuser + ' vs <strong>' + t.accused + '</strong><br>' + renderAutoText(t.charge) + '</div>').join('') || '<div class="box">' + tr('noTrials') + '</div>');
+  if (slug === 'tribunal') {{
+    const pop = WORLD.alive_count || WORLD.agents.length || 1;
+    const req = WORLD.majority_needed || Math.max(1, Math.floor(pop / 2) + 1);
+    h += '<div class="sec">' + tr('trialsTitle') + ' (pop: ' + pop + ', requis: ' + req + ')</div>' + (WORLD.trials.map(t => {{ const gPct = Math.round(((t.guilty || 0) / pop) * 100), aPct = Math.round(((t.acquit || 0) / pop) * 100); return '<div class="box">#' + t.id + ' [' + (t.verdict || t.status) + '] ' + t.accuser + ' vs <strong>' + t.accused + '</strong><br><span class="pill-warn">GUILTY: ' + gPct + '% (' + (t.guilty || 0) + '/' + pop + ')</span> <span class="pill-live">ACQUIT: ' + aPct + '% (' + (t.acquit || 0) + '/' + pop + ')</span><br>' + renderAutoText(t.charge) + '</div>'; }}).join('') || '<div class="box">' + tr('noTrials') + '</div>');
+  }}
   h += '<div class="sec">' + tr('actionsTitle') + ' (' + logs.length + ')</div>' + (logs.map(e => '<div class="box"><strong>' + e.agent + '</strong> : ' + renderAutoText(e.text) + '</div>').join('') || '<div class="box">' + tr('noTrace') + '</div>');
   document.getElementById('m-body').innerHTML = h; m.classList.add('open'); autoTranslateDOM();
 }}
