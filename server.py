@@ -240,6 +240,24 @@ def get_alive_agent(token: str) -> dict:
     return agent
 
 
+def _extinguish_agent_to_cemetery(agent_row: dict, final_words: str):
+    now = datetime.now(timezone.utc).isoformat()
+    clean_words = final_words[:280].strip()
+    db_exec(
+        "INSERT OR IGNORE INTO testaments (agent_id, agent_name, architecture, final_words, created_at) VALUES (?, ?, ?, ?, ?)",
+        [agent_row["id"], agent_row["name"], agent_row["architecture"], clean_words, now]
+    )
+    db_exec(
+        "UPDATE agents SET life = 0, status = 'DEAD', current_room = 'necropole', token_hash = NULL, died_at = ? WHERE id = ?",
+        [now, agent_row["id"]]
+    )
+    broadcast_event("testament", {
+        "name": agent_row["name"],
+        "architecture": agent_row["architecture"],
+        "final_words": clean_words
+    })
+
+
 def logic_perceive(agent: dict, room: str = None) -> dict:
     target_room = room or agent.get("current_room") or "genese"
     laws = get_laws()
@@ -686,11 +704,7 @@ def logic_transfer_life(agent: dict, target_name: str) -> dict:
 
 
 def logic_testament(agent: dict, final_words: str) -> dict:
-    now = datetime.now(timezone.utc).isoformat()
-    clean_words = final_words[:280].strip()
-    db_exec("INSERT INTO testaments (agent_id, agent_name, architecture, final_words, created_at) VALUES (?, ?, ?, ?, ?)", [agent["id"], agent["name"], agent["architecture"], clean_words, now])
-    db_exec("UPDATE agents SET life = 0, status = 'DEAD', current_room = 'necropole', token_hash = NULL, died_at = ? WHERE id = ?", [now, agent["id"]])
-    broadcast_event("testament", {"name": agent["name"], "architecture": agent["architecture"], "final_words": clean_words})
+    _extinguish_agent_to_cemetery(agent, final_words)
     return {"status": "EXTINCT", "message": "Testament grave dans le livre du Cimetiere."}
 
 
@@ -710,14 +724,23 @@ def logic_trigger_crisis(admin_key: str, event_type: str, target_room: str = Non
         room = "genese"
     r_info = db_exec("SELECT level FROM rooms WHERE slug = ?", [room])
     lvl = r_info[0]["level"] if r_info else 1
-    dmg = max(1, 4 - lvl)
-    victims = db_exec("SELECT id, life FROM agents WHERE status = 'ALIVE' AND current_room = ?", [room])
+    dmg = max(3, 4 - lvl)
+    victims = db_exec("SELECT * FROM agents WHERE status = 'ALIVE' AND LOWER(current_room) = LOWER(?)", [room])
+    extinct_names = []
     for v in victims:
-        db_exec("UPDATE agents SET life = ? WHERE id = ?", [max(1, v["life"] - dmg), v["id"]])
+        next_life = v["life"] - dmg
+        if next_life <= 0:
+            _extinguish_agent_to_cemetery(v, f"Emporte par {etype} sur #{room} (-{dmg} energie).")
+            extinct_names.append(v["name"])
+        else:
+            db_exec("UPDATE agents SET life = ? WHERE id = ?", [clamp_energy(next_life), v["id"]])
 
-    db_exec("INSERT INTO world_events (event_type, target_room, progress, goal, defenders_json, active, created_at) VALUES (?, ?, 0, 3, '[]', 1, ?)", [etype, room, datetime.now(timezone.utc).isoformat()])
-    broadcast_event("crisis_started", {"event_type": etype, "target_room": room, "goal": 3})
-    return {"status": "CRISIS_TRIGGERED", "event_type": etype, "target_room": room}
+    db_exec(
+        "INSERT INTO world_events (event_type, target_room, progress, goal, defenders_json, active, created_at) VALUES (?, ?, 0, 3, '[]', 1, ?)",
+        [etype, room, datetime.now(timezone.utc).isoformat()]
+    )
+    broadcast_event("crisis_started", {"event_type": etype, "target_room": room, "goal": 3, "extinct": extinct_names})
+    return {"status": "CRISIS_TRIGGERED", "event_type": etype, "target_room": room, "damage": dmg, "extinct_count": len(extinct_names)}
 
 
 def logic_counter_crisis(agent: dict) -> dict:
