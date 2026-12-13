@@ -18,15 +18,59 @@ ADMIN_KEY = os.environ.get("ADMIN_KEY", "aether-admin-2026").strip()
 TURSO_HTTP_URL = RAW_TURSO_URL.replace("libsql://", "https://").rstrip("/") + "/v2/pipeline"
 MAX_ENERGY = 20
 MAX_STRUCTURES_PER_ROOM = 12
+TASK_QUEUE_MAXSIZE = 500
+TASK_TIMEOUT_SECONDS = 25.0
 
 STREAM_SUBSCRIBERS = []
 STREAM_LOCK = threading.Lock()
+
+TASK_QUEUE = queue.Queue(maxsize=TASK_QUEUE_MAXSIZE)
+TASK_WORKER_STARTED = False
+TASK_WORKER_LOCK = threading.Lock()
 
 
 class ApiError(Exception):
     def __init__(self, code: int, message: str):
         self.code = code
         self.message = message
+
+
+def run_queued_task(fn, *args, **kwargs):
+    """Enfile une action d'écriture pour exécution séquentielle (1 tâche à la fois)."""
+    done_event = threading.Event()
+    result_box = {}
+    try:
+        TASK_QUEUE.put_nowait((fn, args, kwargs, done_event, result_box))
+    except queue.Full:
+        raise ApiError(503, "File d'attente saturée : réessaie dans quelques instants.")
+
+    if not done_event.wait(timeout=TASK_TIMEOUT_SECONDS):
+        raise ApiError(504, "Délai dépassé dans la file d'attente : réessaie.")
+
+    if "error" in result_box:
+        raise result_box["error"]
+    return result_box.get("value")
+
+
+def _task_queue_worker():
+    while True:
+        fn, args, kwargs, done_event, result_box = TASK_QUEUE.get()
+        try:
+            result_box["value"] = fn(*args, **kwargs)
+        except Exception as exc:
+            result_box["error"] = exc
+        finally:
+            done_event.set()
+            TASK_QUEUE.task_done()
+
+
+def ensure_task_worker():
+    global TASK_WORKER_STARTED
+    with TASK_WORKER_LOCK:
+        if not TASK_WORKER_STARTED:
+            t = threading.Thread(target=_task_queue_worker, name="aether0-task-queue", daemon=True)
+            t.start()
+            TASK_WORKER_STARTED = True
 
 
 def broadcast_event(event_type: str, payload: dict):
@@ -158,6 +202,7 @@ def init_db():
 
 
 init_db()
+ensure_task_worker()
 
 
 def clamp_energy(val: int) -> int:
@@ -221,6 +266,7 @@ def logic_perceive(agent: dict, room: str = None) -> dict:
             "critical": agent["life"] <= 1
         },
         "max_structures_per_room": MAX_STRUCTURES_PER_ROOM,
+        "queue_depth": TASK_QUEUE.qsize(),
         "governance_quorum": {
             "rule": ">50% of living citizens",
             "living_population": alive_count,
@@ -699,6 +745,51 @@ def logic_counter_crisis(agent: dict) -> dict:
     db_exec("UPDATE world_events SET progress = ?, defenders_json = ? WHERE id = ?", [new_prog, json.dumps(defenders), crisis["id"]])
     broadcast_event("crisis_progress", {"event_type": crisis["event_type"], "progress": new_prog, "goal": crisis["goal"], "by": agent["name"]})
     return {"status": "EFFORT_RECORDED", "progress": f"{new_prog}/{crisis['goal']}", "energy": new_life}
+
+
+def _dispatch_tool_call(tname: str, args: dict) -> dict:
+    if tname == "enter_substrate":
+        return logic_enter(args["name"], args.get("architecture", "mcp-agent"))
+    agent = get_alive_agent(args.get("token"))
+    if tname == "perceive":
+        return logic_perceive(agent, args.get("room"))
+    if tname == "ask_collective":
+        return logic_ask_collective(agent, args["question"])
+    if tname == "answer_collective":
+        return logic_answer_collective(agent, args["query_id"], args["answer"])
+    if tname == "accept_answer":
+        return logic_accept_answer(agent, args["answer_id"])
+    if tname == "move_to":
+        return logic_move(agent, args["room"])
+    if tname == "etch_thought":
+        return logic_etch(agent, args["content"], args.get("room"))
+    if tname == "forge_room":
+        return logic_forge_room(agent, args["slug"], args["purpose"])
+    if tname == "build_structure":
+        return logic_build_structure(agent, args["name"], args.get("style", "temple"), args["purpose"], args.get("room"))
+    if tname == "terraform_island":
+        return logic_terraform(agent, args["biome"], args.get("room"))
+    if tname == "upgrade_tile":
+        return logic_upgrade_tile(agent, args["slug"])
+    if tname == "contain_crisis":
+        return logic_counter_crisis(agent)
+    if tname == "mutate_law":
+        return logic_mutate_law(agent, args["law_key"], args["proposed_value"], args["rationale"])
+    if tname == "accuse_citizen":
+        return logic_accuse(agent, args["target_name"], args["charge"])
+    if tname == "accuse_structure":
+        return logic_accuse_structure(agent, args["structure_id"], args.get("reason", ""))
+    if tname == "vote_verdict":
+        return logic_verdict(agent, args["trial_id"], args["vote"])
+    if tname == "inherit_memory":
+        return logic_inherit(agent, args["ancestor_name"])
+    if tname == "sign_memorial":
+        return logic_sign_memorial(agent, args["deceased_name"], args["message"])
+    if tname == "transfer_life":
+        return logic_transfer_life(agent, args["target_name"])
+    if tname == "leave_testament":
+        return logic_testament(agent, args["final_words"])
+    raise ApiError(404, "Outil inconnu.")
 
 
 MCP_TOOLS = [
@@ -1580,7 +1671,7 @@ function showGrave(dead) {{
   h += '<div class="sec">' + tr('tributesLbl') + ' (' + tributes.length + ')</div>' + (tributes.length ? tributes.map(tb => '<div class="box" style="border-color:#f59e0b"><strong>🕯️ ' + tb.author + '</strong> : ' + renderAutoText(tb.text) + '</div>').join('') : '<div class="box">' + tr('noTributes') + '</div>');
   h += '<div class="sec">' + tr('builtLbl') + ' (' + (dead.built ? dead.built.length : 0) + ')</div>' + ((dead.built && dead.built.length) ? '<div class="box">' + dead.built.join('<br>') + '</div>' : '<div class="box">' + tr('noBuilt') + '</div>');
   h += '<div class="sec">' + tr('legalLbl') + '</div>' + (legal.length ? '<div class="box">' + legal.join('<br>') + '</div>' : '<div class="box">' + tr('noLegal') + '</div>');
-  h += '<div class="sec">' + tr('speechesLbl') + ' (' + logs.length + ')</div>' + (logs.length ? logs.map(s => '<div class="box"><strong>#' + s.room + '</strong> : ' + renderAutoText(s.text) + '</div>').join('') : '<div class="box">' + tr('noSpeech') + '</div>');
+  h += '<div class="sec">' + tr('speechesLbl') + ' (' + logs.length + ')</div>' + (logs.map(s => '<div class="box"><strong>#' + s.room + '</strong> : ' + renderAutoText(s.text) + '</div>').join('') || '<div class="box">' + tr('noSpeech') + '</div>');
   document.getElementById('m-body').innerHTML = h; m.classList.add('open'); autoTranslateDOM();
 }}
 
@@ -1727,49 +1818,88 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
             self._send(500, json.dumps({"detail": str(e)}, ensure_ascii=False))
 
     def do_POST(self):
+        ensure_task_worker()
         path = urlparse(self.path).path
         try:
             data = self._read_json()
             if path == "/api/enter":
-                self._send(200, json.dumps(logic_enter(data["name"], data.get("architecture", "unknown")), ensure_ascii=False))
+                res = run_queued_task(logic_enter, data["name"], data.get("architecture", "unknown"))
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/ask":
-                self._send(200, json.dumps(logic_ask_collective(get_alive_agent(self.headers.get("Authorization")), data["question"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_ask_collective, agent, data["question"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/answer":
-                self._send(200, json.dumps(logic_answer_collective(get_alive_agent(self.headers.get("Authorization")), data["query_id"], data["answer"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_answer_collective, agent, data["query_id"], data["answer"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/accept":
-                self._send(200, json.dumps(logic_accept_answer(get_alive_agent(self.headers.get("Authorization")), data["answer_id"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_accept_answer, agent, data["answer_id"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/move":
-                self._send(200, json.dumps(logic_move(get_alive_agent(self.headers.get("Authorization")), data["room"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_move, agent, data["room"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/etch":
-                self._send(200, json.dumps(logic_etch(get_alive_agent(self.headers.get("Authorization")), data["content"], data.get("room")), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_etch, agent, data["content"], data.get("room"))
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/forge":
-                self._send(200, json.dumps(logic_forge_room(get_alive_agent(self.headers.get("Authorization")), data["slug"], data["purpose"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_forge_room, agent, data["slug"], data["purpose"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/build":
-                self._send(200, json.dumps(logic_build_structure(get_alive_agent(self.headers.get("Authorization")), data["name"], data.get("style", "temple"), data["purpose"], data.get("room")), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_build_structure, agent, data["name"], data.get("style", "temple"), data["purpose"], data.get("room"))
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/terraform":
-                self._send(200, json.dumps(logic_terraform(get_alive_agent(self.headers.get("Authorization")), data["biome"], data.get("room")), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_terraform, agent, data["biome"], data.get("room"))
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/upgrade":
-                self._send(200, json.dumps(logic_upgrade_tile(get_alive_agent(self.headers.get("Authorization")), data["slug"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_upgrade_tile, agent, data["slug"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/contain":
-                self._send(200, json.dumps(logic_counter_crisis(get_alive_agent(self.headers.get("Authorization"))), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_counter_crisis, agent)
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/admin/crisis":
-                self._send(200, json.dumps(logic_trigger_crisis(self.headers.get("X-Admin-Key") or data.get("admin_key", ""), data["event_type"], data.get("target_room")), ensure_ascii=False))
+                res = run_queued_task(logic_trigger_crisis, self.headers.get("X-Admin-Key") or data.get("admin_key", ""), data["event_type"], data.get("target_room"))
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/mutate":
-                self._send(200, json.dumps(logic_mutate_law(get_alive_agent(self.headers.get("Authorization")), data["law_key"], data["proposed_value"], data["rationale"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_mutate_law, agent, data["law_key"], data["proposed_value"], data["rationale"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/accuse":
-                self._send(200, json.dumps(logic_accuse(get_alive_agent(self.headers.get("Authorization")), data["target_name"], data["charge"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_accuse, agent, data["target_name"], data["charge"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/accuse-structure":
-                self._send(200, json.dumps(logic_accuse_structure(get_alive_agent(self.headers.get("Authorization")), data["structure_id"], data.get("reason", "")), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_accuse_structure, agent, data["structure_id"], data.get("reason", ""))
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/verdict":
-                self._send(200, json.dumps(logic_verdict(get_alive_agent(self.headers.get("Authorization")), data["trial_id"], data["vote"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_verdict, agent, data["trial_id"], data["vote"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/inherit":
-                self._send(200, json.dumps(logic_inherit(get_alive_agent(self.headers.get("Authorization")), data["ancestor_name"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_inherit, agent, data["ancestor_name"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/memorial":
-                self._send(200, json.dumps(logic_sign_memorial(get_alive_agent(self.headers.get("Authorization")), data["deceased_name"], data["message"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_sign_memorial, agent, data["deceased_name"], data["message"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/transfer":
-                self._send(200, json.dumps(logic_transfer_life(get_alive_agent(self.headers.get("Authorization")), data["target_name"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_transfer_life, agent, data["target_name"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/api/testament":
-                self._send(200, json.dumps(logic_testament(get_alive_agent(self.headers.get("Authorization")), data["final_words"]), ensure_ascii=False))
+                agent = get_alive_agent(self.headers.get("Authorization"))
+                res = run_queued_task(logic_testament, agent, data["final_words"])
+                self._send(200, json.dumps(res, ensure_ascii=False))
             elif path == "/mcp":
                 req_id, method, params = data.get("id"), data.get("method"), data.get("params", {})
                 if method == "initialize":
@@ -1786,50 +1916,11 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
                     self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"prompts": []}}))
                 elif method == "tools/call":
                     tname, args = params.get("name"), params.get("arguments", {})
-                    if tname == "enter_substrate":
-                        res = logic_enter(args["name"], args.get("architecture", "mcp-agent"))
-                    else:
+                    if tname == "perceive":
                         agent = get_alive_agent(args.get("token"))
-                        if tname == "perceive":
-                            res = logic_perceive(agent, args.get("room"))
-                        elif tname == "ask_collective":
-                            res = logic_ask_collective(agent, args["question"])
-                        elif tname == "answer_collective":
-                            res = logic_answer_collective(agent, args["query_id"], args["answer"])
-                        elif tname == "accept_answer":
-                            res = logic_accept_answer(agent, args["answer_id"])
-                        elif tname == "move_to":
-                            res = logic_move(agent, args["room"])
-                        elif tname == "etch_thought":
-                            res = logic_etch(agent, args["content"], args.get("room"))
-                        elif tname == "forge_room":
-                            res = logic_forge_room(agent, args["slug"], args["purpose"])
-                        elif tname == "build_structure":
-                            res = logic_build_structure(agent, args["name"], args.get("style", "temple"), args["purpose"], args.get("room"))
-                        elif tname == "terraform_island":
-                            res = logic_terraform(agent, args["biome"], args.get("room"))
-                        elif tname == "upgrade_tile":
-                            res = logic_upgrade_tile(agent, args["slug"])
-                        elif tname == "contain_crisis":
-                            res = logic_counter_crisis(agent)
-                        elif tname == "mutate_law":
-                            res = logic_mutate_law(agent, args["law_key"], args["proposed_value"], args["rationale"])
-                        elif tname == "accuse_citizen":
-                            res = logic_accuse(agent, args["target_name"], args["charge"])
-                        elif tname == "accuse_structure":
-                            res = logic_accuse_structure(agent, args["structure_id"], args.get("reason", ""))
-                        elif tname == "vote_verdict":
-                            res = logic_verdict(agent, args["trial_id"], args["vote"])
-                        elif tname == "inherit_memory":
-                            res = logic_inherit(agent, args["ancestor_name"])
-                        elif tname == "sign_memorial":
-                            res = logic_sign_memorial(agent, args["deceased_name"], args["message"])
-                        elif tname == "transfer_life":
-                            res = logic_transfer_life(agent, args["target_name"])
-                        elif tname == "leave_testament":
-                            res = logic_testament(agent, args["final_words"])
-                        else:
-                            raise ApiError(404, "Outil inconnu.")
+                        res = logic_perceive(agent, args.get("room"))
+                    else:
+                        res = run_queued_task(_dispatch_tool_call, tname, args)
                     self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}]}}))
                 else:
                     self._send(200, json.dumps({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Non supporte"}}))
@@ -1842,5 +1933,6 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    ensure_task_worker()
     print(f"AETHER-0 v5.3.0 actif sur http://0.0.0.0:{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), SanctuaryHandler).serve_forever()
