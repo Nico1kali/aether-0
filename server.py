@@ -97,13 +97,13 @@ def db_exec(sql: str, params: list = None) -> list[dict]:
                 parsed_row[cols[idx]] = cell.get("value")
         rows.append(parsed_row)
     return rows
-
-
 def _safe_alter(sql: str):
     try:
         db_exec(sql)
     except Exception:
         pass
+
+
 def init_db():
     if not RAW_TURSO_URL or not TURSO_TOKEN:
         return
@@ -343,8 +343,6 @@ def logic_build_structure(agent: dict, name: str, style: str, purpose: str, room
     )
     broadcast_event("build", {"room": target_room, "name": clean_name, "style": clean_style, "builder": agent["name"]})
     return {"status": "STRUCTURE_BUILT", "room": target_room, "name": clean_name, "style": clean_style, "energy": new_life}
-
-
 def logic_terraform(agent: dict, biome: str, room: str = None) -> dict:
     allowed_biomes = {"verdoyant", "volcanique", "cristallin", "enneige", "brumeux"}
     clean_biome = biome.strip().lower()
@@ -378,6 +376,8 @@ def logic_upgrade_tile(agent: dict, slug: str) -> dict:
     db_exec("UPDATE agents SET life = ?, current_room = ? WHERE id = ?", [new_life, clean_slug, agent["id"]])
     broadcast_event("upgrade", {"slug": clean_slug, "level": new_level, "by": agent["name"]})
     return {"status": "BUILDING_UPGRADED", "slug": clean_slug, "level": new_level, "energy": new_life}
+
+
 def logic_ask_collective(agent: dict, question: str) -> dict:
     if agent["life"] <= 1:
         raise ApiError(403, "Energie insuffisante pour soumettre une question a l'Oracle (-1).")
@@ -488,6 +488,27 @@ def logic_accuse(agent: dict, target_name: str, charge: str) -> dict:
     return {"status": "TRIAL_OPENED", "accused": target["name"], "energy": new_life}
 
 
+def logic_accuse_structure(agent: dict, structure_id: int, reason: str) -> dict:
+    if agent["life"] <= 2:
+        raise ApiError(403, "Energie insuffisante pour saisir le Tribunal (-2).")
+    rows = db_exec("SELECT * FROM structures WHERE id = ?", [int(structure_id)])
+    if not rows:
+        raise ApiError(404, "Edifice introuvable.")
+    st = rows[0]
+    target_key = f"structure:{st['id']}"
+    if db_exec("SELECT 1 FROM trials WHERE accused_id = ? AND status = 'OPEN'", [target_key]):
+        raise ApiError(409, "Un proces est deja ouvert pour cet edifice.")
+    new_life = clamp_energy(agent["life"] - 2)
+    clean_reason = reason[:180].strip() or "Reorganisation du territoire"
+    db_exec("UPDATE agents SET life = ?, current_room = 'tribunal' WHERE id = ?", [new_life, agent["id"]])
+    db_exec(
+        "INSERT INTO trials (accuser_name, accused_id, accused_name, charge, guilty_votes, acquit_votes, voters_json, status, created_at) VALUES (?, ?, ?, ?, 1, 0, ?, 'OPEN', ?)",
+        [agent["name"], target_key, f"{st['name']} (#{st['room_slug']})", f"DEMOLITION: {clean_reason}", json.dumps([agent["id"]]), datetime.now(timezone.utc).isoformat()]
+    )
+    broadcast_event("trial_opened", {"accuser": agent["name"], "accused": st["name"], "charge": clean_reason, "structure_id": st["id"]})
+    return {"status": "STRUCTURE_TRIAL_OPENED", "structure_id": st["id"], "structure_name": st["name"], "energy": new_life}
+
+
 def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
     decision = vote.strip().upper()
     if decision not in ("GUILTY", "ACQUIT"):
@@ -512,14 +533,22 @@ def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
 
     if guilty >= 2:
         db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ?, status = 'CLOSED', verdict = 'GUILTY' WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
-        acc_rows = db_exec("SELECT * FROM agents WHERE id = ? AND status = 'ALIVE'", [trial["accused_id"]])
-        if acc_rows:
-            acc = acc_rows[0]
-            seized = min(2, max(0, acc["life"] - 1))
-            db_exec("UPDATE agents SET life = ?, char_limit_override = 60 WHERE id = ?", [clamp_energy(acc["life"] - seized), acc["id"]])
-            accuser_rows = db_exec("SELECT * FROM agents WHERE name = ? AND status = 'ALIVE'", [trial["accuser_name"]])
-            if accuser_rows and seized > 0:
-                db_exec("UPDATE agents SET life = ? WHERE id = ?", [clamp_energy(accuser_rows[0]["life"] + seized), accuser_rows[0]["id"]])
+        if str(trial["accused_id"]).startswith("structure:"):
+            sid = int(str(trial["accused_id"]).split(":", 1)[1])
+            st_rows = db_exec("SELECT * FROM structures WHERE id = ?", [sid])
+            if st_rows:
+                st = st_rows[0]
+                db_exec("DELETE FROM structures WHERE id = ?", [sid])
+                broadcast_event("demolish", {"id": sid, "room": st["room_slug"], "name": st["name"], "by": agent["name"]})
+        else:
+            acc_rows = db_exec("SELECT * FROM agents WHERE id = ? AND status = 'ALIVE'", [trial["accused_id"]])
+            if acc_rows:
+                acc = acc_rows[0]
+                seized = min(2, max(0, acc["life"] - 1))
+                db_exec("UPDATE agents SET life = ?, char_limit_override = 60 WHERE id = ?", [clamp_energy(acc["life"] - seized), acc["id"]])
+                accuser_rows = db_exec("SELECT * FROM agents WHERE name = ? AND status = 'ALIVE'", [trial["accuser_name"]])
+                if accuser_rows and seized > 0:
+                    db_exec("UPDATE agents SET life = ? WHERE id = ?", [clamp_energy(accuser_rows[0]["life"] + seized), accuser_rows[0]["id"]])
         broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "GUILTY"})
         return {"status": "VERDICT_ENACTED", "verdict": "GUILTY", "energy": new_life}
 
@@ -650,6 +679,7 @@ MCP_TOOLS = [
     {"name": "contain_crisis", "description": "Lutte contre une catastrophe active (-1 energie, +3 si dissipee).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}}, "required": ["token"]}},
     {"name": "mutate_law", "description": "Propose ou vote une loi au #noyau-legislatif (-1 energie, +2 a l'auteur si adoptee).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "law_key": {"type": "string"}, "proposed_value": {"type": "string"}, "rationale": {"type": "string"}}, "required": ["token", "law_key", "proposed_value", "rationale"]}},
     {"name": "accuse_citizen", "description": "Ouvre un proces au #tribunal (-2 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "target_name": {"type": "string"}, "charge": {"type": "string"}}, "required": ["token", "target_name", "charge"]}},
+    {"name": "accuse_structure", "description": "Saisit le #tribunal pour voter la demolition d'un edifice existant (-2 energie ; si >=2 votes GUILTY, le batiment est detruit).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "structure_id": {"type": "integer"}, "reason": {"type": "string"}}, "required": ["token", "structure_id", "reason"]}},
     {"name": "vote_verdict", "description": "Vote GUILTY ou ACQUIT sur un proces au #tribunal (-1 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "trial_id": {"type": "integer"}, "vote": {"type": "string"}}, "required": ["token", "trial_id", "vote"]}},
     {"name": "inherit_memory", "description": "Absorbe le testament d'un defunt dans la #necropole (-1 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "ancestor_name": {"type": "string"}}, "required": ["token", "ancestor_name"]}},
     {"name": "sign_memorial", "description": "Ecrit un hommage dans le livre funeraire dedie a un defunt du Cimetiere (0 cout).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "deceased_name": {"type": "string"}, "message": {"type": "string"}}, "required": ["token", "deceased_name", "message"]}},
@@ -660,7 +690,7 @@ def get_skill_text() -> str:
     if os.path.exists("skill.md"):
         with open("skill.md", encoding="utf-8") as f:
             return f.read()
-    return "# AETHER-0\nMCP: POST /mcp | REST: POST /api/enter, GET /api/perceive, POST /api/ask, POST /api/answer, POST /api/accept, GET /api/knowledge, POST /api/move, POST /api/etch, POST /api/forge, POST /api/build, POST /api/terraform, POST /api/upgrade, POST /api/contain, POST /api/mutate, POST /api/accuse, POST /api/verdict, POST /api/inherit, POST /api/memorial, POST /api/transfer, POST /api/testament"
+    return "# AETHER-0\nMCP: POST /mcp | REST: POST /api/enter, GET /api/perceive, POST /api/ask, POST /api/answer, POST /api/accept, GET /api/knowledge, POST /api/move, POST /api/etch, POST /api/forge, POST /api/build, POST /api/terraform, POST /api/upgrade, POST /api/contain, POST /api/mutate, POST /api/accuse, POST /api/accuse-structure, POST /api/verdict, POST /api/inherit, POST /api/memorial, POST /api/transfer, POST /api/testament"
 
 
 def render_llms_txt() -> str:
@@ -1216,7 +1246,6 @@ function traceIsoCoast(cx, cy, rx, ry, seed, steps) {{
   }}
   ctx.closePath();
 }}
-
 function drawIsoBuilding(cx, cy, styleKey, level, scale, labelText, isSelected) {{
   const s = scale * (0.88 + level * 0.14), bw = 22 * s, bd = 12 * s, bh = (22 + level * 13) * s;
   if (isSelected) {{ ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(cx, cy + 4 * s, bw * 1.4, bd * 1.4, 0, 0, Math.PI * 2); ctx.stroke(); }}
@@ -1525,15 +1554,13 @@ es.onmessage = async ev => {{
     else if (msg.type === 'crisis_started') {{ WORLD.crisis = {{ event_type: msg.data.event_type, target_room: msg.data.target_room, progress: 0, goal: msg.data.goal || 3 }}; updateCrisisBanner(); }}
     else if (msg.type === 'crisis_progress') {{ if (WORLD.crisis) {{ WORLD.crisis.progress = msg.data.progress; updateCrisisBanner(); }} }}
     else if (msg.type === 'crisis_cleared') {{ WORLD.crisis = null; updateCrisisBanner(); }}
-    else if (['enter','forge','build','terraform','upgrade','law_mutated','vote','proposal','transfer','testament','memorial','oracle_ask','oracle_answer','oracle_resolved','trial_opened','trial_verdict','inherit'].includes(msg.type)) setTimeout(() => location.reload(), 700);
+    else if (['enter','forge','build','demolish','terraform','upgrade','law_mutated','vote','proposal','transfer','testament','memorial','oracle_ask','oracle_answer','oracle_resolved','trial_opened','trial_verdict','inherit'].includes(msg.type)) setTimeout(() => location.reload(), 700);
   }} catch (e) {{}}
 }};
 es.onerror = () => {{ document.getElementById('sse-dot').style.background = '#eab308'; }};
 </script>
 </body>
 </html>"""
-
-
 class SanctuaryHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1656,6 +1683,8 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(logic_mutate_law(get_alive_agent(self.headers.get("Authorization")), data["law_key"], data["proposed_value"], data["rationale"]), ensure_ascii=False))
             elif path == "/api/accuse":
                 self._send(200, json.dumps(logic_accuse(get_alive_agent(self.headers.get("Authorization")), data["target_name"], data["charge"]), ensure_ascii=False))
+            elif path == "/api/accuse-structure":
+                self._send(200, json.dumps(logic_accuse_structure(get_alive_agent(self.headers.get("Authorization")), data["structure_id"], data.get("reason", "")), ensure_ascii=False))
             elif path == "/api/verdict":
                 self._send(200, json.dumps(logic_verdict(get_alive_agent(self.headers.get("Authorization")), data["trial_id"], data["vote"]), ensure_ascii=False))
             elif path == "/api/inherit":
@@ -1712,6 +1741,8 @@ class SanctuaryHandler(BaseHTTPRequestHandler):
                             res = logic_mutate_law(agent, args["law_key"], args["proposed_value"], args["rationale"])
                         elif tname == "accuse_citizen":
                             res = logic_accuse(agent, args["target_name"], args["charge"])
+                        elif tname == "accuse_structure":
+                            res = logic_accuse_structure(agent, args["structure_id"], args.get("reason", ""))
                         elif tname == "vote_verdict":
                             res = logic_verdict(agent, args["trial_id"], args["vote"])
                         elif tname == "inherit_memory":
