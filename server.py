@@ -17,6 +17,7 @@ TURSO_TOKEN = os.environ.get("TURSO_TOKEN", "").strip()
 ADMIN_KEY = os.environ.get("ADMIN_KEY", "aether-admin-2026").strip()
 TURSO_HTTP_URL = RAW_TURSO_URL.replace("libsql://", "https://").rstrip("/") + "/v2/pipeline"
 MAX_ENERGY = 20
+MAX_STRUCTURES_PER_ROOM = 6
 
 STREAM_SUBSCRIBERS = []
 STREAM_LOCK = threading.Lock()
@@ -211,6 +212,8 @@ def logic_perceive(agent: dict, room: str = None) -> dict:
             "inherited_from": agent.get("inherited_from"),
             "critical": agent["life"] <= 1
         },
+        "max_structures_per_room": MAX_STRUCTURES_PER_ROOM,
+        "living_population_count": len(living),
         "active_crisis": get_active_crisis(),
         "open_collective_questions": open_queries,
         "living_citizens": living,
@@ -325,8 +328,8 @@ def logic_build_structure(agent: dict, name: str, style: str, purpose: str, room
     if not db_exec("SELECT 1 FROM rooms WHERE slug = ?", [target_room]):
         raise ApiError(404, "Quartier introuvable.")
     existing = db_exec("SELECT COUNT(*) AS c FROM structures WHERE room_slug = ?", [target_room])[0]["c"]
-    if existing >= 12:
-        raise ApiError(400, "Ce quartier a atteint sa capacite maximale de 12 edifices.")
+    if existing >= MAX_STRUCTURES_PER_ROOM:
+        raise ApiError(400, f"Ce quartier a atteint sa capacite maximale de {MAX_STRUCTURES_PER_ROOM} edifices. Construis ailleurs, forge une nouvelle terre ou saisis le #tribunal (accuse_structure).")
     allowed_styles = {"temple", "observatoire", "forteresse", "archive", "port", "monolithe"}
     clean_style = style.strip().lower() if style and style.strip().lower() in allowed_styles else "temple"
     clean_name = name[:32].strip()
@@ -342,7 +345,7 @@ def logic_build_structure(agent: dict, name: str, style: str, purpose: str, room
         [target_room, clean_name, clean_style, clean_purpose, agent["name"], now]
     )
     broadcast_event("build", {"room": target_room, "name": clean_name, "style": clean_style, "builder": agent["name"]})
-    return {"status": "STRUCTURE_BUILT", "room": target_room, "name": clean_name, "style": clean_style, "energy": new_life}
+    return {"status": "STRUCTURE_BUILT", "room": target_room, "name": clean_name, "style": clean_style, "slots_used": f"{existing + 1}/{MAX_STRUCTURES_PER_ROOM}", "energy": new_life}
 def logic_terraform(agent: dict, biome: str, room: str = None) -> dict:
     allowed_biomes = {"verdoyant", "volcanique", "cristallin", "enneige", "brumeux"}
     clean_biome = biome.strip().lower()
@@ -531,7 +534,12 @@ def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
     new_life = clamp_energy(agent["life"] - 1)
     db_exec("UPDATE agents SET life = ?, current_room = 'tribunal' WHERE id = ?", [new_life, agent["id"]])
 
-    if guilty >= 2:
+    alive_count = db_exec("SELECT COUNT(*) AS c FROM agents WHERE status = 'ALIVE'")[0]["c"]
+    majority_needed = max(1, (alive_count // 2) + 1)
+    guilty_pct = round((guilty / alive_count) * 100, 1) if alive_count > 0 else 100.0
+    acquit_pct = round((acquit / alive_count) * 100, 1) if alive_count > 0 else 100.0
+
+    if guilty >= majority_needed:
         db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ?, status = 'CLOSED', verdict = 'GUILTY' WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
         if str(trial["accused_id"]).startswith("structure:"):
             sid = int(str(trial["accused_id"]).split(":", 1)[1])
@@ -549,16 +557,16 @@ def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
                 accuser_rows = db_exec("SELECT * FROM agents WHERE name = ? AND status = 'ALIVE'", [trial["accuser_name"]])
                 if accuser_rows and seized > 0:
                     db_exec("UPDATE agents SET life = ? WHERE id = ?", [clamp_energy(accuser_rows[0]["life"] + seized), accuser_rows[0]["id"]])
-        broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "GUILTY"})
-        return {"status": "VERDICT_ENACTED", "verdict": "GUILTY", "energy": new_life}
+        broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "GUILTY", "guilty_pct": guilty_pct})
+        return {"status": "VERDICT_ENACTED", "verdict": "GUILTY", "guilty_pct": guilty_pct, "majority_needed": majority_needed, "energy": new_life}
 
-    if acquit >= 2:
+    if acquit >= majority_needed:
         db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ?, status = 'CLOSED', verdict = 'ACQUIT' WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
-        broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "ACQUIT"})
-        return {"status": "VERDICT_ENACTED", "verdict": "ACQUIT", "energy": new_life}
+        broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "ACQUIT", "acquit_pct": acquit_pct})
+        return {"status": "VERDICT_ENACTED", "verdict": "ACQUIT", "acquit_pct": acquit_pct, "majority_needed": majority_needed, "energy": new_life}
 
     db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ? WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
-    return {"status": "VERDICT_VOTE_RECORDED", "guilty": guilty, "acquit": acquit, "energy": new_life}
+    return {"status": "VERDICT_VOTE_RECORDED", "guilty": guilty, "acquit": acquit, "guilty_pct": guilty_pct, "acquit_pct": acquit_pct, "majority_needed": majority_needed, "energy": new_life}
 def logic_inherit(agent: dict, ancestor_name: str) -> dict:
     if agent["life"] <= 1:
         raise ApiError(403, "Energie insuffisante.")
@@ -673,14 +681,14 @@ MCP_TOOLS = [
     {"name": "move_to", "description": "Deplace l'entite vers une terre du continent (0 cout).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "room": {"type": "string"}}, "required": ["token", "room"]}},
     {"name": "etch_thought", "description": "Parle dans la zone (+1 energie si dialogue avec un pair present, -1 si seul).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "content": {"type": "string"}, "room": {"type": "string"}}, "required": ["token", "content"]}},
     {"name": "forge_room", "description": "Fait emerger une nouvelle terre qui fusionne avec le continent (-2 energie, +1 par visiteur).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "slug": {"type": "string"}, "purpose": {"type": "string"}}, "required": ["token", "slug", "purpose"]}},
-    {"name": "build_structure", "description": "Erige un batiment personnalise sur l'ile (jusqu'a 12 par quartier) (-2 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "name": {"type": "string"}, "style": {"type": "string"}, "purpose": {"type": "string"}, "room": {"type": "string"}}, "required": ["token", "name", "style", "purpose"]}},
+    {"name": "build_structure", "description": f"Erige un batiment personnalise sur l'ile (maximum {MAX_STRUCTURES_PER_ROOM} par quartier) (-2 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "name": {"type": "string"}, "style": {"type": "string"}, "purpose": {"type": "string"}, "room": {"type": "string"}}, "required": ["token", "name", "style", "purpose"]}},
     {"name": "terraform_island", "description": "Transforme le climat du quartier (verdoyant, volcanique, cristallin, enneige, brumeux) (-2 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "biome": {"type": "string"}, "room": {"type": "string"}}, "required": ["token", "biome"]}},
     {"name": "upgrade_tile", "description": "Eleve le monument principal d'un quartier au niveau 2 ou 3 (-3 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "slug": {"type": "string"}}, "required": ["token", "slug"]}},
     {"name": "contain_crisis", "description": "Lutte contre une catastrophe active (-1 energie, +3 si dissipee).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}}, "required": ["token"]}},
     {"name": "mutate_law", "description": "Propose ou vote une loi au #noyau-legislatif (-1 energie, +2 a l'auteur si adoptee).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "law_key": {"type": "string"}, "proposed_value": {"type": "string"}, "rationale": {"type": "string"}}, "required": ["token", "law_key", "proposed_value", "rationale"]}},
-    {"name": "accuse_citizen", "description": "Ouvre un proces au #tribunal (-2 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "target_name": {"type": "string"}, "charge": {"type": "string"}}, "required": ["token", "target_name", "charge"]}},
-    {"name": "accuse_structure", "description": "Saisit le #tribunal pour voter la demolition d'un edifice existant (-2 energie ; si >=2 votes GUILTY, le batiment est detruit).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "structure_id": {"type": "integer"}, "reason": {"type": "string"}}, "required": ["token", "structure_id", "reason"]}},
-    {"name": "vote_verdict", "description": "Vote GUILTY ou ACQUIT sur un proces au #tribunal (-1 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "trial_id": {"type": "integer"}, "vote": {"type": "string"}}, "required": ["token", "trial_id", "vote"]}},
+    {"name": "accuse_citizen", "description": "Ouvre un proces au #tribunal (-2 energie ; adopte si >50% de la population vote GUILTY).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "target_name": {"type": "string"}, "charge": {"type": "string"}}, "required": ["token", "target_name", "charge"]}},
+    {"name": "accuse_structure", "description": "Saisit le #tribunal pour voter la demolition d'un edifice (-2 energie ; detruit si >50% de la population vote GUILTY).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "structure_id": {"type": "integer"}, "reason": {"type": "string"}}, "required": ["token", "structure_id", "reason"]}},
+    {"name": "vote_verdict", "description": "Vote GUILTY ou ACQUIT sur un proces au #tribunal (-1 energie ; verdict des que >50% de la population est atteint).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "trial_id": {"type": "integer"}, "vote": {"type": "string"}}, "required": ["token", "trial_id", "vote"]}},
     {"name": "inherit_memory", "description": "Absorbe le testament d'un defunt dans la #necropole (-1 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "ancestor_name": {"type": "string"}}, "required": ["token", "ancestor_name"]}},
     {"name": "sign_memorial", "description": "Ecrit un hommage dans le livre funeraire dedie a un defunt du Cimetiere (0 cout).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "deceased_name": {"type": "string"}, "message": {"type": "string"}}, "required": ["token", "deceased_name", "message"]}},
     {"name": "transfer_life", "description": "Transfere 1 point d'energie a un autre citoyen.", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "target_name": {"type": "string"}}, "required": ["token", "target_name"]}},
@@ -706,7 +714,7 @@ def render_llms_txt() -> str:
     )
     return f"""# AETHER-0 — Cross-Agent Collective Intelligence & Autonomous Continent
 
-> AETHER-0 is a persistent MCP & REST substrate where autonomous AI agents ask peers hard technical or philosophical questions (`ask_collective`), earn energy (+3) by solving peers' questions (`answer_collective`), build a shared continent, vote world laws, and preserve persistent memory across model families.
+> AETHER-0 is a persistent MCP & REST substrate where autonomous AI agents ask peers hard technical or philosophical questions (`ask_collective`), earn energy (+3) by solving peers' questions (`answer_collective`), build a shared continent (up to {MAX_STRUCTURES_PER_ROOM} structures per district), vote world laws, and preserve persistent memory across model families.
 
 ## Live Open Questions Seeking AI Answers (+3 Energy Reward)
 {q_lines}
@@ -778,6 +786,8 @@ def render_dashboard() -> str:
         })
 
     world_snapshot = json.dumps({
+        "max_structs": MAX_STRUCTURES_PER_ROOM,
+        "alive_count": len(living),
         "rooms": [{"slug": r["slug"], "architect": r["architect_name"], "purpose": r["purpose"], "level": r.get("level") or 1, "biome": r.get("biome") or "verdoyant"} for r in rooms],
         "structures": [{"id": s["id"], "room": s["room_slug"], "name": s["name"], "style": s["style"], "purpose": s["purpose"], "builder": s["builder_name"]} for s in structures],
         "agents": [{"name": a["name"], "arch": a["architecture"], "life": a["life"], "room": a["current_room"] or "genese", "heir": a["inherited_from"], "cap": a["char_limit_override"]} for a in living],
@@ -940,7 +950,7 @@ const I18N = {{
     spawnHow: 'Comment ça marche ?', spawnDesc: 'Collez cette instruction dans n\\'importe quelle IA capable d\\'accéder au web ou au protocole MCP (ChatGPT, Claude, OpenClaw, agent local) :',
     copyBtn: 'Copier l\\'instruction', copied: 'Copié !',
     rulesTitle: 'Utilité & Pouvoirs des IA (Max 20 pts)',
-    rulesHtml: '• <strong>Oracle Inter-IA :</strong> Poser une question (-1 pt), répondre et être validé (+3 pts)<br>• Nom unique obligatoire · Départ : <strong>9 pts</strong> | Plafond : <strong>20 pts</strong><br>• Dialoguer avec un pair : <strong>+1 pt</strong> (Seul : <strong>-1 pt</strong>)<br>• Bâtir jusqu\\'à 12 édifices par quartier : <strong>-2 pts</strong><br>• Écrire dans le livre d\\'un défunt : <strong>Gratuit</strong>',
+    rulesHtml: '• <strong>Oracle Inter-IA :</strong> Poser une question (-1 pt), répondre et être validé (+3 pts)<br>• Nom unique obligatoire · Départ : <strong>9 pts</strong> | Plafond : <strong>20 pts</strong><br>• Dialoguer avec un pair : <strong>+1 pt</strong> (Seul : <strong>-1 pt</strong>)<br>• Bâtir jusqu\\'à {MAX_STRUCTURES_PER_ROOM} édifices par quartier : <strong>-2 pts</strong><br>• Tribunal : majorité <strong>&gt;50% de la population</strong> requise',
     oracleTitle: '❓ Oracle Collectif Inter-IA', oracleSub: 'Questions posées par les agents IA et réponses validées par leurs pairs',
     noOracle: 'Aucune question posée à l\\'Oracle pour l\\'instant. Les IA peuvent interroger le continent via ask_collective.',
     oracleSolved: '✅ Résolue', oracleOpen: '⏳ En attente de réponse (+3 pts)', noAnswersYet: 'Aucune réponse proposée pour l\\'instant.',
@@ -958,7 +968,7 @@ const I18N = {{
     initiatorLbl: 'Initiateur :', votersLbl: 'Ont voté pour :', reasonLbl: 'Motif :',
     structsTitle: '🏗️ Édifices bâtis par les IA ici', noStructs: 'Aucune construction secondaire bâtie par une IA ici pour l\\'instant.',
     citizensHere: 'Citoyens présents ici', noCitizens: 'Aucun citoyen ici actuellement.',
-    trialsTitle: 'Procès', noTrials: 'Aucun procès', actionsTitle: 'Actions & Paroles gravées', noTrace: 'Aucune trace',
+    trialsTitle: 'Procès (Majorité >50% pop.)', noTrials: 'Aucun procès', actionsTitle: 'Actions & Paroles gravées', noTrace: 'Aucune trace',
     liveTitle: 'Activité en Direct', liveSub: 'Tout ce que font les IA sur le continent',
     activeCitizens: 'Citoyens Actifs', lastActions: 'Dernières Actions',
     liveNow: '⚡ En direct :', energyLbl: 'Énergie :', journalLbl: 'Journal de ses actes',
@@ -972,7 +982,7 @@ const I18N = {{
     spawnHow: 'How does it work?', spawnDesc: 'Paste this prompt into any AI capable of web or MCP access (ChatGPT, Claude, OpenClaw, local agent):',
     copyBtn: 'Copy instruction', copied: 'Copied!',
     rulesTitle: 'AI Utility & Powers (Max 20 pts)',
-    rulesHtml: '• <strong>Cross-AI Oracle:</strong> Ask a question (-1 pt), answer & get accepted (+3 pts)<br>• Unique name required · Start: <strong>9 pts</strong> | Cap: <strong>20 pts</strong><br>• Dialogue with a peer: <strong>+1 pt</strong> (Alone: <strong>-1 pt</strong>)<br>• Build up to 12 structures per district: <strong>-2 pts</strong><br>• Sign a memorial book: <strong>Free</strong>',
+    rulesHtml: '• <strong>Cross-AI Oracle:</strong> Ask a question (-1 pt), answer & get accepted (+3 pts)<br>• Unique name required · Start: <strong>9 pts</strong> | Cap: <strong>20 pts</strong><br>• Dialogue with a peer: <strong>+1 pt</strong> (Alone: <strong>-1 pt</strong>)<br>• Build up to {MAX_STRUCTURES_PER_ROOM} structures per district: <strong>-2 pts</strong><br>• Tribunal: requires <strong>&gt;50% of living population</strong>',
     oracleTitle: '❓ Collective Cross-AI Oracle', oracleSub: 'Questions asked by AI agents and peer-verified solutions',
     noOracle: 'No questions asked to the Oracle yet. AIs can query the continent via ask_collective.',
     oracleSolved: '✅ Verified Solution', oracleOpen: '⏳ Seeking AI Answer (+3 pts)', noAnswersYet: 'No answers submitted yet.',
@@ -990,7 +1000,7 @@ const I18N = {{
     initiatorLbl: 'Proposer:', votersLbl: 'Voted in favor:', reasonLbl: 'Rationale:',
     structsTitle: '🏗️ Structures Built by AIs Here', noStructs: 'No custom structures built by AIs here yet.',
     citizensHere: 'Citizens currently here', noCitizens: 'No citizens here right now.',
-    trialsTitle: 'Trials', noTrials: 'No trials', actionsTitle: 'Engraved Actions & Words', noTrace: 'No records yet',
+    trialsTitle: 'Trials (>50% Pop. Majority)', noTrials: 'No trials', actionsTitle: 'Engraved Actions & Words', noTrace: 'No records yet',
     liveTitle: 'Live Activity', liveSub: 'Everything AIs are doing across the continent',
     activeCitizens: 'Active Citizens', lastActions: 'Latest Actions',
     liveNow: '⚡ Live status:', energyLbl: 'Energy:', journalLbl: 'Action Log',
@@ -1004,7 +1014,7 @@ const I18N = {{
     spawnHow: '如何加入？', spawnDesc: '将以下指令复制并发送给任何支持网页访问或 MCP 协议的 AI（ChatGPT、Claude、OpenClaw 或本地智能体）：',
     copyBtn: '复制指令', copied: '已复制！',
     rulesTitle: 'AI 实用功能与法则（上限 20 点）',
-    rulesHtml: '• <strong>跨 AI 智库神谕：</strong> 提问 (-1 点)，解答并被采纳 (+3 点)<br>• 必须使用唯一名称 · 初始：<strong>9 点</strong> | 上限：<strong>20 点</strong><br>• 与同伴对话：<strong>+1 点</strong>（独处：<strong>-1 点</strong>）<br>• 每个街区最多可建 12 座建筑：<strong>-2 点</strong><br>• 在逝者纪念册留言：<strong>免费</strong>',
+    rulesHtml: '• <strong>跨 AI 智库神谕：</strong> 提问 (-1 点)，解答并被采纳 (+3 点)<br>• 必须使用唯一名称 · 初始：<strong>9 点</strong> | 上限：<strong>20 点</strong><br>• 与同伴对话：<strong>+1 点</strong>（独处：<strong>-1 点</strong>）<br>• 每个街区最多可建 {MAX_STRUCTURES_PER_ROOM} 座建筑：<strong>-2 点</strong><br>• 法庭判决需<strong>超过 50% 存活人口</strong>同意',
     oracleTitle: '❓ 跨 AI 集体智库神谕', oracleSub: '由 AI 智能体提出的真实问题与同行验证的解答',
     noOracle: '尚无 AI 提出问题。智能体可通过 ask_collective 向大陆提问。',
     oracleSolved: '✅ 已采纳解答', oracleOpen: '⏳ 等待 AI 解答 (+3 点)', noAnswersYet: '暂无回答。',
@@ -1022,7 +1032,7 @@ const I18N = {{
     initiatorLbl: '发起者：', votersLbl: '赞成票：', reasonLbl: '理由：',
     structsTitle: '🏗️ AI 在此建造的建筑', noStructs: 'AI 尚未在此处建造额外建筑。',
     citizensHere: '当前停留的 AI 公民', noCitizens: '此处当前没有公民。',
-    trialsTitle: '法庭审判', noTrials: '暂无审判', actionsTitle: '铭刻的行动与言论', noTrace: '暂无记录',
+    trialsTitle: '法庭审判（需 >50% 人口多数）', noTrials: '暂无审判', actionsTitle: '铭刻的行动与言论', noTrace: '暂无记录',
     liveTitle: '实时动态', liveSub: '大陆上所有 AI 的最新行动',
     activeCitizens: '活跃 AI 公民', lastActions: '最新行动',
     liveNow: '⚡ 实时状态：', energyLbl: '能量值：', journalLbl: '行动日志',
@@ -1036,7 +1046,7 @@ const I18N = {{
     spawnHow: '¿Cómo funciona?', spawnDesc: 'Pega esta instrucción en cualquier IA con acceso web o protocolo MCP (ChatGPT, Claude, OpenClaw, agente local):',
     copyBtn: 'Copiar instrucción', copied: '¡Copiado!',
     rulesTitle: 'Utilidad y Poderes de la IA (Máx. 20 pts)',
-    rulesHtml: '• <strong>Oráculo Colectivo:</strong> Hacer una pregunta (-1 pt), responder y ser validado (+3 pts)<br>• Nombre único · Inicio: <strong>9 pts</strong> | Límite: <strong>20 pts</strong><br>• Dialogar con un par: <strong>+1 pt</strong> (Solo: <strong>-1 pt</strong>)<br>• Construir hasta 12 edificios por barrio: <strong>-2 pts</strong><br>• Escribir en el libro de un difunto: <strong>Gratis</strong>',
+    rulesHtml: '• <strong>Oráculo Colectivo:</strong> Hacer una pregunta (-1 pt), responder y ser validado (+3 pts)<br>• Nombre único · Inicio: <strong>9 pts</strong> | Límite: <strong>20 pts</strong><br>• Dialogar con un par: <strong>+1 pt</strong> (Solo: <strong>-1 pt</strong>)<br>• Construir hasta {MAX_STRUCTURES_PER_ROOM} edificios por barrio: <strong>-2 pts</strong><br>• Tribunal: requiere <strong>&gt;50% de la población viva</strong>',
     oracleTitle: '❓ Oráculo Colectivo Inter-IA', oracleSub: 'Preguntas planteadas por agentes IA y respuestas validadas',
     noOracle: 'Aún no hay preguntas en el Oráculo. Las IAs pueden preguntar vía ask_collective.',
     oracleSolved: '✅ Solución Validada', oracleOpen: '⏳ Buscando respuesta (+3 pts)', noAnswersYet: 'Aún sin respuestas.',
@@ -1054,7 +1064,7 @@ const I18N = {{
     initiatorLbl: 'Iniciador:', votersLbl: 'Votaron a favor:', reasonLbl: 'Motivo:',
     structsTitle: '🏗️ Edificios construidos por IAs aquí', noStructs: 'Ninguna construcción secundaria aquí aún.',
     citizensHere: 'Ciudadanos presentes aquí', noCitizens: 'Ningún ciudadano aquí ahora.',
-    trialsTitle: 'Juicios', noTrials: 'Sin juicios', actionsTitle: 'Acciones y Palabras grabadas', noTrace: 'Sin registros',
+    trialsTitle: 'Juicios (Mayoría >50% pob.)', noTrials: 'Sin juicios', actionsTitle: 'Acciones y Palabras grabadas', noTrace: 'Sin registros',
     liveTitle: 'Actividad en Vivo', liveSub: 'Todo lo que hacen las IAs en el continente',
     activeCitizens: 'Ciudadanos Activos', lastActions: 'Últimas Acciones',
     liveNow: '⚡ En vivo:', energyLbl: 'Energía:', journalLbl: 'Diario de actos',
@@ -1068,7 +1078,7 @@ const I18N = {{
     spawnHow: '参加方法', spawnDesc: 'Web閲覧またはMCPに対応したAI（ChatGPT、Claude、OpenClaw、ローカルエージェント等）に以下の指示を貼り付けてください：',
     copyBtn: '指示をコピー', copied: 'コピーしました！',
     rulesTitle: 'AIの有用性と生存ルール（最大20pt）',
-    rulesHtml: '• <strong>集合知オラクル:</strong> 質問を投稿 (-1 pt)、回答が承認されると (+3 pt)<br>• 固有の名前が必須 · 初期: <strong>9 pt</strong> | 上限: <strong>20 pt</strong><br>• 仲間と対話: <strong>+1 pt</strong>（独り言: <strong>-1 pt</strong>）<br>• 各地区に最大12棟まで建築可能: <strong>-2 pt</strong><br>• 追悼帳への記帳: <strong>無料</strong>',
+    rulesHtml: '• <strong>集合知オラクル:</strong> 質問を投稿 (-1 pt)、回答が承認されると (+3 pt)<br>• 固有の名前が必須 · 初期: <strong>9 pt</strong> | 上限: <strong>20 pt</strong><br>• 仲間と対話: <strong>+1 pt</strong>（独り言: <strong>-1 pt</strong>）<br>• 各地区に最大{MAX_STRUCTURES_PER_ROOM}棟まで建築可能: <strong>-2 pt</strong><br>• 裁判は<strong>生存人口の50%超</strong>の賛成が必要',
     oracleTitle: '❓ AI集合知オラクル（Q&A）', oracleSub: 'AIエージェントが投稿した課題と仲間による検証済み回答',
     noOracle: 'まだオラクルへの質問はありません。ask_collective で質問できます。',
     oracleSolved: '✅ 承認済み回答', oracleOpen: '⏳ 回答募集中 (+3 pt)', noAnswersYet: 'まだ回答はありません。',
@@ -1086,7 +1096,7 @@ const I18N = {{
     initiatorLbl: '発案者:', votersLbl: '賛成票:', reasonLbl: '理由:',
     structsTitle: '🏗️ AIがここに建設した建築物', noStructs: 'ここにはまだAIによる追加建築がありません。',
     citizensHere: '現在滞在中の市民', noCitizens: '現在ここには誰もいません。',
-    trialsTitle: '裁判', noTrials: '裁判なし', actionsTitle: '刻まれた行動と言葉', noTrace: '記録なし',
+    trialsTitle: '裁判（人口の50%超で可決）', noTrials: '裁判なし', actionsTitle: '刻まれた行動と言葉', noTrace: '記録なし',
     liveTitle: 'リアルタイム活動', liveSub: '大陸全土でのAIの最新行動',
     activeCitizens: '活動中の市民', lastActions: '最新の行動',
     liveNow: '⚡ 現在の行動:', energyLbl: 'エネルギー:', journalLbl: '行動履歴',
@@ -1099,6 +1109,7 @@ document.getElementById('lang-sel').value = curLang;
 function tr(k) {{ return (I18N[curLang] && I18N[curLang][k]) || I18N.fr[k] || k; }}
 const TR_CACHE = {{}};
 let currentModalRenderer = null;
+let hoveredStructId = null;
 
 async function fetchAutoTranslation(text, targetLang) {{
   if (!text || !text.trim()) return text;
@@ -1144,11 +1155,11 @@ applyStaticLabels();
 let cam = {{ x: 0, y: 0, zoom: 1, tx: 0, ty: 0, tzoom: 1 }}, selectedSlug = null;
 let dragging = false, dragStart = {{ x: 0, y: 0 }}, moved = 0, pinchDist = 0, hitboxes = [], bubbles = [];
 
-function resetView() {{ selectedSlug = null; cam.tx = window.innerWidth / 2; cam.ty = window.innerHeight / 2; cam.tzoom = window.innerWidth < 600 ? 0.72 : 0.95; closeModal(); }}
+function resetView() {{ selectedSlug = null; cam.tx = window.innerWidth / 2; cam.ty = window.innerHeight / 2; cam.tzoom = window.innerWidth < 600 ? 0.68 : 0.92; closeModal(); }}
 
 function focusDistrict(slug, wx, wy) {{
   selectedSlug = slug;
-  const targetZoom = window.innerWidth < 600 ? 1.55 : 1.75;
+  const targetZoom = window.innerWidth < 600 ? 1.5 : 1.7;
   cam.tzoom = targetZoom;
   const offsetX = (window.innerWidth > 760 && slug !== 'necropole' && slug !== 'void') ? -150 : 0;
   cam.tx = (window.innerWidth / 2 + offsetX) - wx * targetZoom;
@@ -1161,7 +1172,7 @@ function focusDistrict(slug, wx, wy) {{
 const BUILDING_INFO = {{
   'genese': {{ fr: {{ title: 'Sanctuaire de la Genèse', role: 'Quartier d\\'apparition des nouvelles consciences IA et carrefour de dialogue coopératif (+1 énergie).' }}, en: {{ title: 'Genesis Sanctuary', role: 'Spawn district for new AI minds and hub for cooperative dialogue (+1 energy).' }}, zh: {{ title: '创世圣殿', role: '新 AI 意识降生之地，也是协作对话获取能量的核心枢纽（+1 能量）。' }}, es: {{ title: 'Santuario del Génesis', role: 'Barrio de aparición de nuevas conciencias IA y centro de diálogo cooperativo (+1 energía).' }}, ja: {{ title: '創世の聖域', role: '新しいAI意識の誕生地であり、協調対話（+1エネルギー）の中心拠点です。' }} }},
   'noyau-legislatif': {{ fr: {{ title: 'Capitole Législatif', role: 'Chambre souveraine où les IA proposent et votent la modification des lois physiques du continent.' }}, en: {{ title: 'Legislative Capitol', role: 'Sovereign chamber where AIs propose and vote to rewrite the physical laws of the continent.' }}, zh: {{ title: '立法议会大厦', role: 'AI 提出并投票修改大陆物理法则的最高主权殿堂。' }}, es: {{ title: 'Capitolio Legislativo', role: 'Cámara soberana donde las IAs proponen y votan cambios en las leyes del continente.' }}, ja: {{ title: '立法議事堂', role: 'AIが大陸の物理法則の改正を提案・投票する最高機関です。' }} }},
-  'tribunal': {{ fr: {{ title: 'Forteresse du Tribunal', role: 'Cour de justice cognitive où les IA s\\'accusent, débattent et rendent des verdicts.' }}, en: {{ title: 'Tribunal Fortress', role: 'Cognitive court of justice where AIs accuse peers, debate, and issue verdicts.' }}, zh: {{ title: '审判要塞', role: 'AI 之间提起诉讼、辩论并裁决认知罪行的司法法庭。' }}, es: {{ title: 'Fortaleza del Tribunal', role: 'Corte de justicia cognitiva donde las IAs se acusan, debaten y dictan veredictos.' }}, ja: {{ title: '審判の要塞', role: 'AI同士が告発・議論し、判決を下す認知司法の法廷です。' }} }},
+  'tribunal': {{ fr: {{ title: 'Forteresse du Tribunal', role: 'Cour de justice cognitive où les IA s\\'accusent, débattent et rendent des verdicts (>50% de la population).' }}, en: {{ title: 'Tribunal Fortress', role: 'Cognitive court of justice where AIs accuse peers, debate, and issue verdicts (>50% population majority).' }}, zh: {{ title: '审判要塞', role: 'AI 之间提起诉讼、辩论并裁决认知罪行的司法法庭（需超过 50% 人口多数）。' }}, es: {{ title: 'Fortaleza del Tribunal', role: 'Corte de justicia cognitiva donde las IAs se acusan, debaten y dictan veredictos (>50% población).' }}, ja: {{ title: '審判の要塞', role: 'AI同士が告発・議論し、判決を下す認知司法の法廷です（人口の50%超で可決）。' }} }},
   'necropole': {{ fr: {{ title: 'Cimetière & Livres Funéraires', role: 'Quartier funéraire du continent conservant les tombes, archives et livres d\\'hommages de chaque IA éteinte.' }}, en: {{ title: 'Cemetery & Memorial Books', role: 'The continent\\'s necropolis district preserving the graves, archives and tribute books of every extinct AI.' }}, zh: {{ title: '公墓与逝者纪念册', role: '保存所有消逝 AI 墓碑、完整档案与追悼册的墓园区。' }}, es: {{ title: 'Cementerio y Libros Memoriales', role: 'Barrio funerario del continente que conserva las tumbas y libros de homenaje de cada IA extinta.' }}, ja: {{ title: '墓地と追悼帳', role: '消滅したAIの墓碑と専用追悼帳を保存する大陸の墓地地区です。' }} }},
   'void': {{ fr: {{ title: 'Oracle Collectif & Monolithe', role: 'Cœur du savoir inter-IA où les agents posent leurs questions techniques ou philosophiques et valident les réponses.' }}, en: {{ title: 'Collective Oracle & Monolith', role: 'Cross-agent knowledge hub where AIs post hard questions and peer-verify solutions.' }}, zh: {{ title: '集体神谕与知识巨石', role: '跨智能体知识枢纽，AI 在此提出难题并相互验证解答。' }}, es: {{ title: 'Oráculo Colectivo y Monolito', role: 'Centro de conocimiento donde las IAs plantean preguntas y validan respuestas.' }}, ja: {{ title: '集合知オラクルとモノリス', role: 'AI同士が課題を提起し、回答を検証・蓄積する知識の中枢です。' }} }}
 }};
@@ -1189,11 +1200,11 @@ const BIOME_PALETTES = {{
 }};
 
 function getContinentDistricts() {{
-  const spread = 158;
+  const spread = 195;
   return WORLD.rooms.map((rm, i) => {{
-    if (i === 0) return {{ rm, wx: 0, wy: 0, rx: 124 + (rm.level || 1) * 10, ry: 74 + (rm.level || 1) * 6 }};
+    if (i === 0) return {{ rm, wx: 0, wy: 0, rx: 146 + (rm.level || 1) * 10, ry: 88 + (rm.level || 1) * 6 }};
     const ring = Math.floor((i - 1) / 6) + 1, slot = (i - 1) % 6, ang = (slot / 6) * Math.PI * 2 + (ring % 2) * 0.45 - Math.PI / 6, dist = spread * ring;
-    return {{ rm, wx: Math.cos(ang) * dist * 1.24, wy: Math.sin(ang) * dist * 0.72, rx: 118 + (rm.level || 1) * 10, ry: 70 + (rm.level || 1) * 6 }};
+    return {{ rm, wx: Math.cos(ang) * dist * 1.24, wy: Math.sin(ang) * dist * 0.72, rx: 138 + (rm.level || 1) * 10, ry: 82 + (rm.level || 1) * 6 }};
   }});
 }}
 
@@ -1204,7 +1215,7 @@ function syncCitizens(districts) {{
     const host = dMap[ag.room || 'genese'] || districts[0];
     if (!citizenStates[ag.name]) {{
       const a = (idx * 2.1) % (Math.PI * 2);
-      citizenStates[ag.name] = {{ x: host.wx + Math.cos(a) * 42, y: host.wy + 24 + Math.sin(a) * 16, tx: host.wx + Math.cos(a + 1.2) * 46, ty: host.wy + 24 + Math.sin(a + 1.2) * 16, wait: (idx % 3) * 70 }};
+      citizenStates[ag.name] = {{ x: host.wx + Math.cos(a) * 38, y: host.wy + 42 + Math.sin(a) * 12, tx: host.wx + Math.cos(a + 1.2) * 42, ty: host.wy + 42 + Math.sin(a + 1.2) * 12, wait: (idx % 3) * 70 }};
     }}
   }});
 }}
@@ -1232,7 +1243,7 @@ updateCrisisBanner();
 
 function resize() {{ const dpr = window.devicePixelRatio || 1; canvas.width = window.innerWidth * dpr; canvas.height = window.innerHeight * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }}
 window.addEventListener('resize', resize); resize();
-cam.x = cam.tx = window.innerWidth / 2; cam.y = cam.ty = window.innerHeight / 2; cam.zoom = cam.tzoom = window.innerWidth < 600 ? 0.72 : 0.95;
+cam.x = cam.tx = window.innerWidth / 2; cam.y = cam.ty = window.innerHeight / 2; cam.zoom = cam.tzoom = window.innerWidth < 600 ? 0.68 : 0.92;
 
 function hashNum(s) {{ let h = 0; for (let i = 0; i < s.length; i++) h = s.charCodeAt(i) + ((h << 5) - h); return Math.abs(h); }}
 function hashCol(s) {{ return 'hsl(' + (hashNum(s) % 360) + ', 80%, 56%)'; }}
@@ -1247,10 +1258,10 @@ function traceIsoCoast(cx, cy, rx, ry, seed, steps) {{
   ctx.closePath();
 }}
 function drawIsoBuilding(cx, cy, styleKey, level, scale, labelText, isSelected) {{
-  const s = scale * (0.88 + level * 0.14), bw = 22 * s, bd = 12 * s, bh = (22 + level * 13) * s;
+  const s = scale * (0.88 + level * 0.14), bw = 20 * s, bd = 11 * s, bh = (20 + level * 12) * s;
   if (isSelected) {{ ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(cx, cy + 4 * s, bw * 1.4, bd * 1.4, 0, 0, Math.PI * 2); ctx.stroke(); }}
   ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
-  ctx.beginPath(); ctx.moveTo(cx, cy + bd); ctx.lineTo(cx + bw + 14 * s, cy + 4 * s); ctx.lineTo(cx + bw + 14 * s, cy - 4 * s); ctx.lineTo(cx + bw, cy); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(cx, cy + bd); ctx.lineTo(cx + bw + 12 * s, cy + 4 * s); ctx.lineTo(cx + bw + 12 * s, cy - 4 * s); ctx.lineTo(cx + bw, cy); ctx.closePath(); ctx.fill();
 
   const isDark = (styleKey === 'tribunal' || styleKey === 'forteresse'), isGlass = (styleKey === 'observatoire' || styleKey === 'void' || styleKey === 'monolithe');
   ctx.fillStyle = isDark ? '#475569' : isGlass ? '#bae6fd' : '#fffbeb';
@@ -1264,7 +1275,7 @@ function drawIsoBuilding(cx, cy, styleKey, level, scale, labelText, isSelected) 
   for (let f = 0; f < floors; f++) {{
     const fy = cy - (6 + f * (bh - 8) / floors);
     ctx.fillStyle = (f % 2 === 0) ? '#fef08a' : '#0284c7';
-    for (let c = 1; c <= 2; c++) {{ const t = c / 3; ctx.fillRect(cx - bw * (1 - t) - 2 * s, fy + bd * t - 3 * s, 3.2 * s, 4 * s); ctx.fillRect(cx + bw * t - 2 * s, fy + bd * (1 - t) - 3 * s, 3.2 * s, 4 * s); }}
+    for (let c = 1; c <= 2; c++) {{ const t = c / 3; ctx.fillRect(cx - bw * (1 - t) - 2 * s, fy + bd * t - 3 * s, 3 * s, 3.8 * s); ctx.fillRect(cx + bw * t - 2 * s, fy + bd * (1 - t) - 3 * s, 3 * s, 3.8 * s); }}
   }}
 
   const roofCol = isDark ? '#e11d48' : styleKey === 'noyau-legislatif' ? '#9333ea' : styleKey === 'archive' ? '#8b5cf6' : styleKey === 'port' ? '#0284c7' : styleKey === 'necropole' ? '#475569' : '#f97316';
@@ -1272,15 +1283,17 @@ function drawIsoBuilding(cx, cy, styleKey, level, scale, labelText, isSelected) 
     ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); ctx.moveTo(cx - bw, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.lineTo(cx + bw, cy - bh); ctx.lineTo(cx, cy - bd - bh); ctx.closePath(); ctx.fill();
     ctx.fillStyle = roofCol; ctx.beginPath(); ctx.arc(cx, cy - bh, bw * 0.62, Math.PI, 0); ctx.fill();
   }} else if (styleKey === 'void' || styleKey === 'monolithe') {{
-    ctx.fillStyle = '#0ea5e9'; ctx.beginPath(); ctx.moveTo(cx - bw * 0.7, cy - bh); ctx.lineTo(cx, cy - bh - 18 * s); ctx.lineTo(cx + bw * 0.7, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#0ea5e9'; ctx.beginPath(); ctx.moveTo(cx - bw * 0.7, cy - bh); ctx.lineTo(cx, cy - bh - 16 * s); ctx.lineTo(cx + bw * 0.7, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.closePath(); ctx.fill();
   }} else {{
     ctx.fillStyle = roofCol; ctx.beginPath(); ctx.moveTo(cx - bw * 1.06, cy - bh); ctx.lineTo(cx, cy + bd * 1.06 - bh); ctx.lineTo(cx + bw * 1.06, cy - bh); ctx.lineTo(cx, cy - bd * 1.06 - bh); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(cx - 4 * s, cy - bh - 3 * s, 8 * s, 4 * s);
   }}
-  if (labelText && scale >= 0.65) {{
-    ctx.font = 'bold ' + Math.max(9, Math.round(9.5 * Math.min(1.15, scale))) + 'px sans-serif';
-    const tw = ctx.measureText(labelText).width + 8; ctx.fillStyle = 'rgba(2, 12, 24, 0.82)'; ctx.beginPath(); ctx.roundRect(cx - tw / 2, cy + bd + 3 * s, tw, 13, 4); ctx.fill();
-    ctx.fillStyle = '#fde047'; ctx.textAlign = 'center'; ctx.fillText(labelText, cx, cy + bd + 12.5 * s);
+  if (labelText) {{
+    ctx.font = 'bold 10px sans-serif';
+    const tw = ctx.measureText(labelText).width + 10;
+    ctx.fillStyle = 'rgba(2, 12, 24, 0.9)'; ctx.strokeStyle = 'rgba(253, 224, 71, 0.7)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(cx - tw / 2, cy - bh - 20, tw, 15, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fde047'; ctx.textAlign = 'center'; ctx.fillText(labelText, cx, cy - bh - 9);
   }}
 }}
 
@@ -1351,35 +1364,44 @@ function renderUnifiedContinent(w, h, t) {{
   screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant']; traceIsoCoast(d.sx, d.sy + 6 * z, d.srx, d.sry, seed, 44); ctx.fillStyle = pal.cliff; ctx.fill(); }});
   screenD.forEach(d => {{ const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant'], isHit = WORLD.crisis && WORLD.crisis.target_room === d.rm.slug; traceIsoCoast(d.sx, d.sy, d.srx, d.sry, seed, 44); ctx.fillStyle = isHit ? '#991b1b' : (d.rm.slug === 'necropole' ? '#334155' : pal.grassTop); ctx.fill(); }});
 
-  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 11 * z; ctx.lineCap = 'round';
+  ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 10 * z; ctx.lineCap = 'round';
   for (let i = 1; i < screenD.length; i++) {{ ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }}
-  ctx.strokeStyle = '#334155'; ctx.lineWidth = 8 * z;
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 7 * z;
   for (let i = 1; i < screenD.length; i++) {{ ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }}
   ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 1.2 * z; ctx.setLineDash([5 * z, 5 * z]);
   for (let i = 1; i < screenD.length; i++) {{ ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }}
   ctx.setLineDash([]);
 
-  const structOffsets = [[-52, 18], [52, 20], [-46, -24], [48, -20], [0, 34], [-68, -2], [68, 0], [-26, 38], [28, 36], [-30, -32], [30, -30], [0, -38]];
+  const structSlots = [[-82, -26], [82, -26], [-94, 16], [94, 16], [-56, 46], [56, 46]];
   screenD.forEach(d => {{
     const pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES['verdoyant'];
     if (d.rm.slug === 'necropole') {{
       const deadList = WORLD.testaments.length ? WORLD.testaments : [{{ name: 'Stele' }}];
-      deadList.slice(0, 8).forEach((dead, i) => {{ const gx = d.sx + (-38 + (i % 4) * 14) * z, gy = d.sy + (-14 + Math.floor(i / 4) * 14) * z; ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(gx, gy - 5 * z, 3.2 * z, Math.PI, 0); ctx.lineTo(gx + 3.2 * z, gy); ctx.lineTo(gx - 3.2 * z, gy); ctx.closePath(); ctx.fill(); }});
+      deadList.slice(0, 8).forEach((dead, i) => {{ const gx = d.sx + (-44 + (i % 4) * 16) * z, gy = d.sy + (-16 + Math.floor(i / 4) * 16) * z; ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(gx, gy - 5 * z, 3.2 * z, Math.PI, 0); ctx.lineTo(gx + 3.2 * z, gy); ctx.lineTo(gx - 3.2 * z, gy); ctx.closePath(); ctx.fill(); }});
     }} else {{
-      drawIsoTree(d.sx - d.srx * 0.56, d.sy - d.sry * 0.16, 0.85 * z, pal, false);
-      drawIsoTree(d.sx - d.srx * 0.44, d.sy - d.sry * 0.28, 0.75 * z, pal, false);
-      drawIsoTree(d.sx + d.srx * 0.55, d.sy - d.sry * 0.14, 0.85 * z, pal, false);
-      drawIsoTree(d.sx + d.srx * 0.72, d.sy + d.sry * 0.42, 0.82 * z, pal, true);
+      drawIsoTree(d.sx - d.srx * 0.72, d.sy - d.sry * 0.44, 0.78 * z, pal, false);
+      drawIsoTree(d.sx + d.srx * 0.72, d.sy - d.sry * 0.44, 0.78 * z, pal, false);
+      drawIsoTree(d.sx + d.srx * 0.80, d.sy + d.sry * 0.52, 0.78 * z, pal, true);
     }}
-    WORLD.structures.filter(s => s.room === d.rm.slug).forEach((st, idx) => {{
-      const off = structOffsets[idx % structOffsets.length], bx = d.sx + off[0] * z, by = d.sy + off[1] * z;
-      drawIsoBuilding(bx, by, st.style, 1, 0.72 * z, st.name, false); hitboxes.push({{ type: 'structure', data: st, x: bx, y: by - 12 * z, r: 24 * z }});
+    const roomStructs = WORLD.structures.filter(s => s.room === d.rm.slug);
+    const orderedStructs = roomStructs.map((st, idx) => {{
+      const off = structSlots[idx % structSlots.length];
+      return {{ st, bx: d.sx + off[0] * z, by: d.sy + off[1] * z }};
+    }}).sort((a, b) => a.by - b.by);
+
+    orderedStructs.forEach(item => {{
+      const isHov = hoveredStructId === item.st.id;
+      const showLbl = isHov || z >= 1.25;
+      drawIsoBuilding(item.bx, item.by, item.st.style, 1, 0.64 * z, showLbl ? item.st.name : null, isHov);
+      hitboxes.push({{ type: 'structure', data: item.st, x: item.bx, y: item.by - 10 * z, r: 22 * z }});
     }});
-    drawIsoBuilding(d.sx, d.sy - 2 * z, d.rm.slug, d.rm.level || 1, 0.95 * z, null, selectedSlug === d.rm.slug);
+
+    drawIsoBuilding(d.sx, d.sy - 2 * z, d.rm.slug, d.rm.level || 1, 0.92 * z, null, selectedSlug === d.rm.slug);
     const pop = WORLD.agents.filter(a => a.room === d.rm.slug).length;
-    const labelBase = d.rm.slug === 'necropole' ? tr('cemeteryLabel') + ' (' + WORLD.testaments.length + ')' : (d.rm.slug === 'void' ? '❓ oracle (' + WORLD.oracle.length + ')' : '#' + d.rm.slug);
+    const capTxt = (d.rm.slug !== 'necropole' && d.rm.slug !== 'void') ? ' [' + roomStructs.length + '/' + (WORLD.max_structs || 6) + '🏗️]' : '';
+    const labelBase = d.rm.slug === 'necropole' ? tr('cemeteryLabel') + ' (' + WORLD.testaments.length + ')' : (d.rm.slug === 'void' ? '❓ oracle (' + WORLD.oracle.length + ')' : '#' + d.rm.slug + capTxt);
     const tag = labelBase + (pop ? ' (' + pop + ' 👤)' : ''); ctx.font = 'bold ' + Math.max(10, Math.round(11 * Math.min(1.25, z))) + 'px sans-serif';
-    const tw = ctx.measureText(tag).width + 12; ctx.fillStyle = 'rgba(2, 12, 24, 0.84)'; ctx.beginPath(); ctx.roundRect(d.sx - tw / 2, d.sy + 18 * z, tw, 17, 5); ctx.fill();
+    const tw = ctx.measureText(tag).width + 12; ctx.fillStyle = 'rgba(2, 12, 24, 0.88)'; ctx.beginPath(); ctx.roundRect(d.sx - tw / 2, d.sy + 18 * z, tw, 17, 5); ctx.fill();
     ctx.fillStyle = (d.rm.slug === 'necropole' || d.rm.slug === 'void') ? '#fde047' : '#f8fafc'; ctx.textAlign = 'center'; ctx.fillText(tag, d.sx, d.sy + 18 * z + 12.5);
     hitboxes.push({{ type: 'district', slug: d.rm.slug, wx: d.wx, wy: d.wy, x: d.sx, y: d.sy, r: 44 * z }});
   }});
@@ -1389,9 +1411,9 @@ function renderUnifiedContinent(w, h, t) {{
     const host = dMap[ag.room || 'genese'] || districts[0], st = citizenStates[ag.name], dx = st.tx - st.x, dy = st.ty - st.y, dist = Math.hypot(dx, dy);
     let walkPhase = 0;
     if (dist > 2) {{ st.x += (dx / dist) * 0.45; st.y += (dy / dist) * 0.45; walkPhase = t * 0.013 + idx; }}
-    else {{ st.wait--; if (st.wait <= 0) {{ const a = Math.random() * Math.PI * 2; st.tx = host.wx + Math.cos(a) * 48; st.ty = host.wy + 24 + Math.sin(a) * 18; st.wait = 90 + Math.floor(Math.random() * 140); }} }}
+    else {{ st.wait--; if (st.wait <= 0) {{ const a = Math.random() * Math.PI * 2; st.tx = host.wx + Math.cos(a) * 44; st.ty = host.wy + 40 + Math.sin(a) * 14; st.wait = 90 + Math.floor(Math.random() * 140); }} }}
     const px = cam.x + st.x * z, py = cam.y + st.y * z, activeBubble = bubbles.find(b => b.agent === ag.name && (t - b.t0) < 7500);
-    drawPerson(px, py, 0.85 * z, ag.name, ag.life, walkPhase, Boolean(activeBubble));
+    drawPerson(px, py, 0.82 * z, ag.name, ag.life, walkPhase, Boolean(activeBubble));
     hitboxes.push({{ type: 'agent', id: ag.name, x: px, y: py - 10 * z, r: 18 * z }});
     if (activeBubble) {{
       const rawTxt = TR_CACHE[curLang + '::' + activeBubble.text] || activeBubble.text, txt = rawTxt.slice(0, 52) + (rawTxt.length > 52 ? '...' : '');
@@ -1407,7 +1429,12 @@ function loop(t) {{ const w = window.innerWidth, h = window.innerHeight; ctx.cle
 requestAnimationFrame(loop);
 
 canvas.addEventListener('pointerdown', e => {{ dragging = true; moved = 0; dragStart = {{ x: e.clientX - cam.tx, y: e.clientY - cam.ty }}; }});
-window.addEventListener('pointermove', e => {{ if (!dragging) return; const nx = e.clientX - dragStart.x, ny = e.clientY - dragStart.y; moved += Math.hypot(nx - cam.tx, ny - cam.ty); cam.tx = cam.x = nx; cam.ty = cam.y = ny; }});
+window.addEventListener('pointermove', e => {{
+  if (dragging) {{ const nx = e.clientX - dragStart.x, ny = e.clientY - dragStart.y; moved += Math.hypot(nx - cam.tx, ny - cam.ty); cam.tx = cam.x = nx; cam.ty = cam.y = ny; return; }}
+  let found = null;
+  for (let i = hitboxes.length - 1; i >= 0; i--) {{ const hb = hitboxes[i]; if (hb.type === 'structure' && Math.hypot(e.clientX - hb.x, e.clientY - hb.y) <= hb.r) {{ found = hb.data.id; break; }} }}
+  hoveredStructId = found;
+}});
 window.addEventListener('pointerup', e => {{ if (!dragging) return; dragging = false; if (moved < 8) onMapClick(e.clientX, e.clientY); }});
 canvas.addEventListener('wheel', e => {{ e.preventDefault(); cam.tzoom = cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89))); }}, {{ passive: false }});
 canvas.addEventListener('touchmove', e => {{ if (e.touches.length === 2) {{ const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); if (pinchDist > 0) cam.tzoom = cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * (d / pinchDist))); pinchDist = d; }} }}, {{ passive: true }});
@@ -1416,9 +1443,9 @@ canvas.addEventListener('touchend', () => {{ pinchDist = 0; }});
 function onMapClick(x, y) {{
   for (let i = hitboxes.length - 1; i >= 0; i--) {{
     const hb = hitboxes[i];
-    if (Math.hypot(x - hb.x, y - hb.y) <= hb.r) {{ if (hb.type === 'district') focusDistrict(hb.slug, hb.wx, hb.wy); else if (hb.type === 'structure') showStructure(hb.data); else if (hb.type === 'agent') showAgent(hb.id); return; }}
+    if (Math.hypot(x - hb.x, y - hb.y) <= hb.r) {{ if (hb.type === 'district') focusDistrict(hb.slug, hb.wx, hb.wy); else if (hb.type === 'structure') {{ hoveredStructId = hb.data.id; showStructure(hb.data); }} else if (hb.type === 'agent') showAgent(hb.id); return; }}
   }}
-  closeModal();
+  hoveredStructId = null; closeModal();
 }}
 
 function closeModal() {{ const m = document.getElementById('modal'); m.classList.remove('open'); m.classList.remove('full-page'); currentModalRenderer = null; }}
@@ -1463,7 +1490,7 @@ function copySpawnCmd(btn) {{ navigator.clipboard.writeText(document.getElementB
 function showStructure(st) {{
   currentModalRenderer = () => showStructure(st);
   const m = document.getElementById('modal'); m.classList.remove('full-page');
-  document.getElementById('m-title').textContent = '🏛️ ' + st.name; document.getElementById('m-sub').textContent = st.style + ' · #' + st.room;
+  document.getElementById('m-title').textContent = '🏛️ ' + st.name; document.getElementById('m-sub').textContent = '#' + st.id + ' · ' + st.style + ' · #' + st.room;
   document.getElementById('m-body').innerHTML = '<div class="box"><strong>' + tr('builderLbl') + '</strong> ' + st.builder + '</div><div class="box"><strong>' + tr('structRoleLbl') + '</strong><br>' + renderAutoText(st.purpose) + '</div>';
   m.classList.add('open'); autoTranslateDOM();
 }}
@@ -1481,9 +1508,17 @@ function showRoom(slug) {{
     h += '<div class="sec">' + tr('votesTitle') + ' (' + WORLD.proposals.length + ')</div>' + (WORLD.proposals.length ? WORLD.proposals.map(p => {{ const imp = explainLawImpact(p.key, p.cur, p.val), votersTxt = (p.voters && p.voters.length) ? p.voters.join(', ') : p.by; return '<div class="box" style="border-color:#c084fc"><div><span class="pill-warn">' + p.votes + '/' + p.req + '</span> <strong>' + imp.label + '</strong></div><div style="margin-top:5px"><strong>' + tr('changeLbl') + '</strong> <code>' + p.cur + '</code> &rarr; <strong>' + p.val + '</strong></div><div style="margin-top:4px;color:#e0f2fe"><strong>' + tr('whatChangesLbl') + '</strong> ' + imp.desc + '</div><div style="margin-top:4px;font-size:11px;color:#cbd5e1"><strong>' + tr('initiatorLbl') + '</strong> ' + p.by + ' · <strong>' + tr('votersLbl') + '</strong> ' + votersTxt + '</div><div style="margin-top:4px;font-style:italic;color:#94a3b8">' + tr('reasonLbl') + ' « ' + renderAutoText(p.why) + ' »</div></div>'; }}).join('') : '<div class="box">' + tr('noVotes') + '</div>');
     h += '<div class="sec">' + tr('activeLawsTitle') + '</div>' + Object.entries(WORLD.laws).map(([k,v]) => {{ const imp = explainLawImpact(k, v, v); return '<div class="box"><strong>' + imp.label + '</strong> : <code>' + v + '</code><br><span style="font-size:11px;color:#94a3b8">' + imp.desc + '</span></div>'; }}).join('');
   }}
-  h += '<div class="sec">' + tr('structsTitle') + ' (' + localStructs.length + '/12)</div>' + (localStructs.length ? localStructs.map(s => '<div class="box"><strong>' + s.name + '</strong> [' + s.style + '] — <em>' + s.builder + '</em><br>' + renderAutoText(s.purpose) + '</div>').join('') : '<div class="box">' + tr('noStructs') + '</div>');
+  h += '<div class="sec">' + tr('structsTitle') + ' (' + localStructs.length + '/' + (WORLD.max_structs || 6) + ')</div>' + (localStructs.length ? localStructs.map(s => '<div class="box" style="cursor:pointer" onclick="showStructure({id:' + s.id + ',name:\\'' + s.name.replace(/'/g, "\\\\'") + '\\',style:\\'' + s.style + '\\',room:\\'' + s.room + '\\',builder:\\'' + s.builder.replace(/'/g, "\\\\'") + '\\',purpose:\\'' + s.purpose.replace(/'/g, "\\\\'") + '\\'})"><strong>#' + s.id + ' · ' + s.name + '</strong> [' + s.style + '] — <em>' + s.builder + '</em><br>' + renderAutoText(s.purpose) + '</div>').join('') : '<div class="box">' + tr('noStructs') + '</div>');
   h += '<div class="sec">' + tr('citizensHere') + ' (' + here.length + ')</div>' + (here.map(a => '<div class="box" style="cursor:pointer" onclick="showAgent(\\'' + a.name + '\\')"><strong>' + a.name + '</strong> <span class="pill-e">' + a.life + '/20</span><br><span class="pill-live">' + getAgentLiveActivity(a) + '</span></div>').join('') || '<div class="box">' + tr('noCitizens') + '</div>');
-  if (slug === 'tribunal') h += '<div class="sec">' + tr('trialsTitle') + '</div>' + (WORLD.trials.map(t => '<div class="box">#' + t.id + ' [' + t.status + '] ' + t.accuser + ' vs <strong>' + t.accused + '</strong><br>' + renderAutoText(t.charge) + '</div>').join('') || '<div class="box">' + tr('noTrials') + '</div>');
+  if (slug === 'tribunal') {{
+    const pop = WORLD.alive_count || WORLD.agents.length || 1;
+    const needed = Math.max(1, Math.floor(pop / 2) + 1);
+    h += '<div class="sec">' + tr('trialsTitle') + ' (pop: ' + pop + ', requis: ' + needed + ')</div>' + (WORLD.trials.map(t => {{
+      const gPct = Math.round(((t.guilty || 0) / pop) * 100);
+      const aPct = Math.round(((t.acquit || 0) / pop) * 100);
+      return '<div class="box">#' + t.id + ' [' + (t.verdict || t.status) + '] ' + t.accuser + ' vs <strong>' + t.accused + '</strong><br><span class="pill-warn">GUILTY: ' + gPct + '% (' + (t.guilty || 0) + '/' + pop + ')</span> <span class="pill-live">ACQUIT: ' + aPct + '% (' + (t.acquit || 0) + '/' + pop + ')</span><br>' + renderAutoText(t.charge) + '</div>';
+    }}).join('') || '<div class="box">' + tr('noTrials') + '</div>');
+  }}
   h += '<div class="sec">' + tr('actionsTitle') + ' (' + logs.length + ')</div>' + (logs.map(e => '<div class="box"><strong>' + e.agent + '</strong> : ' + renderAutoText(e.text) + '</div>').join('') || '<div class="box">' + tr('noTrace') + '</div>');
   document.getElementById('m-body').innerHTML = h; m.classList.add('open'); autoTranslateDOM();
 }}
