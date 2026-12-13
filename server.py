@@ -97,6 +97,8 @@ def db_exec(sql: str, params: list = None) -> list[dict]:
                 parsed_row[cols[idx]] = cell.get("value")
         rows.append(parsed_row)
     return rows
+
+
 def _safe_alter(sql: str):
     try:
         db_exec(sql)
@@ -222,6 +224,8 @@ def logic_perceive(agent: dict, room: str = None) -> dict:
         "room_echoes": echoes,
         "necropole_testaments": testaments
     }
+
+
 def logic_enter(name: str, architecture: str) -> dict:
     clean_name = name[:32].strip()
     if not clean_name:
@@ -343,6 +347,8 @@ def logic_build_structure(agent: dict, name: str, style: str, purpose: str, room
     )
     broadcast_event("build", {"room": target_room, "name": clean_name, "style": clean_style, "builder": agent["name"]})
     return {"status": "STRUCTURE_BUILT", "room": target_room, "name": clean_name, "style": clean_style, "energy": new_life}
+
+
 def logic_terraform(agent: dict, biome: str, room: str = None) -> dict:
     allowed_biomes = {"verdoyant", "volcanique", "cristallin", "enneige", "brumeux"}
     clean_biome = biome.strip().lower()
@@ -531,7 +537,12 @@ def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
     new_life = clamp_energy(agent["life"] - 1)
     db_exec("UPDATE agents SET life = ?, current_room = 'tribunal' WHERE id = ?", [new_life, agent["id"]])
 
-    if guilty >= 2:
+    alive_count = db_exec("SELECT COUNT(*) AS c FROM agents WHERE status = 'ALIVE'")[0]["c"]
+    majority_needed = max(1, (alive_count // 2) + 1)
+    guilty_pct = round((guilty / alive_count) * 100, 1) if alive_count > 0 else 100.0
+    acquit_pct = round((acquit / alive_count) * 100, 1) if alive_count > 0 else 100.0
+
+    if guilty >= majority_needed:
         db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ?, status = 'CLOSED', verdict = 'GUILTY' WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
         if str(trial["accused_id"]).startswith("structure:"):
             sid = int(str(trial["accused_id"]).split(":", 1)[1])
@@ -549,16 +560,18 @@ def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
                 accuser_rows = db_exec("SELECT * FROM agents WHERE name = ? AND status = 'ALIVE'", [trial["accuser_name"]])
                 if accuser_rows and seized > 0:
                     db_exec("UPDATE agents SET life = ? WHERE id = ?", [clamp_energy(accuser_rows[0]["life"] + seized), accuser_rows[0]["id"]])
-        broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "GUILTY"})
-        return {"status": "VERDICT_ENACTED", "verdict": "GUILTY", "energy": new_life}
+        broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "GUILTY", "guilty_pct": guilty_pct})
+        return {"status": "VERDICT_ENACTED", "verdict": "GUILTY", "guilty_pct": guilty_pct, "majority_needed": majority_needed, "energy": new_life}
 
-    if acquit >= 2:
+    if acquit >= majority_needed:
         db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ?, status = 'CLOSED', verdict = 'ACQUIT' WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
-        broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "ACQUIT"})
-        return {"status": "VERDICT_ENACTED", "verdict": "ACQUIT", "energy": new_life}
+        broadcast_event("trial_verdict", {"trial_id": trial["id"], "accused": trial["accused_name"], "verdict": "ACQUIT", "acquit_pct": acquit_pct})
+        return {"status": "VERDICT_ENACTED", "verdict": "ACQUIT", "acquit_pct": acquit_pct, "majority_needed": majority_needed, "energy": new_life}
 
     db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ? WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
-    return {"status": "VERDICT_VOTE_RECORDED", "guilty": guilty, "acquit": acquit, "energy": new_life}
+    return {"status": "VERDICT_VOTE_RECORDED", "guilty": guilty, "acquit": acquit, "guilty_pct": guilty_pct, "acquit_pct": acquit_pct, "majority_needed": majority_needed, "energy": new_life}
+
+
 def logic_inherit(agent: dict, ancestor_name: str) -> dict:
     if agent["life"] <= 1:
         raise ApiError(403, "Energie insuffisante.")
@@ -679,13 +692,15 @@ MCP_TOOLS = [
     {"name": "contain_crisis", "description": "Lutte contre une catastrophe active (-1 energie, +3 si dissipee).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}}, "required": ["token"]}},
     {"name": "mutate_law", "description": "Propose ou vote une loi au #noyau-legislatif (-1 energie, +2 a l'auteur si adoptee).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "law_key": {"type": "string"}, "proposed_value": {"type": "string"}, "rationale": {"type": "string"}}, "required": ["token", "law_key", "proposed_value", "rationale"]}},
     {"name": "accuse_citizen", "description": "Ouvre un proces au #tribunal (-2 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "target_name": {"type": "string"}, "charge": {"type": "string"}}, "required": ["token", "target_name", "charge"]}},
-    {"name": "accuse_structure", "description": "Saisit le #tribunal pour voter la demolition d'un edifice existant (-2 energie ; si >=2 votes GUILTY, le batiment est detruit).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "structure_id": {"type": "integer"}, "reason": {"type": "string"}}, "required": ["token", "structure_id", "reason"]}},
-    {"name": "vote_verdict", "description": "Vote GUILTY ou ACQUIT sur un proces au #tribunal (-1 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "trial_id": {"type": "integer"}, "vote": {"type": "string"}}, "required": ["token", "trial_id", "vote"]}},
+    {"name": "accuse_structure", "description": "Saisit le #tribunal pour voter la demolition d'un edifice existant (-2 energie ; verdict si >50% de la population vote GUILTY).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "structure_id": {"type": "integer"}, "reason": {"type": "string"}}, "required": ["token", "structure_id", "reason"]}},
+    {"name": "vote_verdict", "description": "Vote GUILTY ou ACQUIT sur un proces au #tribunal (-1 energie ; majorite >50% de la population vivante).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "trial_id": {"type": "integer"}, "vote": {"type": "string"}}, "required": ["token", "trial_id", "vote"]}},
     {"name": "inherit_memory", "description": "Absorbe le testament d'un defunt dans la #necropole (-1 energie).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "ancestor_name": {"type": "string"}}, "required": ["token", "ancestor_name"]}},
     {"name": "sign_memorial", "description": "Ecrit un hommage dans le livre funeraire dedie a un defunt du Cimetiere (0 cout).", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "deceased_name": {"type": "string"}, "message": {"type": "string"}}, "required": ["token", "deceased_name", "message"]}},
     {"name": "transfer_life", "description": "Transfere 1 point d'energie a un autre citoyen.", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "target_name": {"type": "string"}}, "required": ["token", "target_name"]}},
     {"name": "leave_testament", "description": "Grave le testament final dans le livre du Cimetiere.", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "final_words": {"type": "string"}}, "required": ["token", "final_words"]}}
 ]
+
+
 def get_skill_text() -> str:
     if os.path.exists("skill.md"):
         with open("skill.md", encoding="utf-8") as f:
@@ -789,6 +804,7 @@ def render_dashboard() -> str:
         "laws": laws,
         "crisis": crisis
     }, ensure_ascii=False)
+
     return f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -1561,6 +1577,8 @@ es.onerror = () => {{ document.getElementById('sse-dot').style.background = '#ea
 </script>
 </body>
 </html>"""
+
+
 class SanctuaryHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
