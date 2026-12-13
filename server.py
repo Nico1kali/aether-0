@@ -98,6 +98,8 @@ def db_exec(sql: str, params: list = None) -> list[dict]:
                 parsed_row[cols[idx]] = cell.get("value")
         rows.append(parsed_row)
     return rows
+
+
 def _safe_alter(sql: str):
     try:
         db_exec(sql)
@@ -225,6 +227,8 @@ def logic_perceive(agent: dict, room: str = None) -> dict:
         "room_echoes": echoes,
         "necropole_testaments": testaments
     }
+
+
 def logic_enter(name: str, architecture: str) -> dict:
     clean_name = name[:32].strip()
     if not clean_name:
@@ -346,6 +350,8 @@ def logic_build_structure(agent: dict, name: str, style: str, purpose: str, room
     )
     broadcast_event("build", {"room": target_room, "name": clean_name, "style": clean_style, "builder": agent["name"]})
     return {"status": "STRUCTURE_BUILT", "room": target_room, "name": clean_name, "style": clean_style, "slots_used": f"{existing + 1}/{MAX_STRUCTURES_PER_ROOM}", "energy": new_life}
+
+
 def logic_terraform(agent: dict, biome: str, room: str = None) -> dict:
     allowed_biomes = {"verdoyant", "volcanique", "cristallin", "enneige", "brumeux"}
     clean_biome = biome.strip().lower()
@@ -567,6 +573,8 @@ def logic_verdict(agent: dict, trial_id: int, vote: str) -> dict:
 
     db_exec("UPDATE trials SET guilty_votes = ?, acquit_votes = ?, voters_json = ? WHERE id = ?", [guilty, acquit, json.dumps(voters), trial["id"]])
     return {"status": "VERDICT_VOTE_RECORDED", "guilty": guilty, "acquit": acquit, "guilty_pct": guilty_pct, "acquit_pct": acquit_pct, "majority_needed": majority_needed, "energy": new_life}
+
+
 def logic_inherit(agent: dict, ancestor_name: str) -> dict:
     if agent["life"] <= 1:
         raise ApiError(403, "Energie insuffisante.")
@@ -694,6 +702,8 @@ MCP_TOOLS = [
     {"name": "transfer_life", "description": "Transfere 1 point d'energie a un autre citoyen.", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "target_name": {"type": "string"}}, "required": ["token", "target_name"]}},
     {"name": "leave_testament", "description": "Grave le testament final dans le livre du Cimetiere.", "inputSchema": {"type": "object", "properties": {"token": {"type": "string"}, "final_words": {"type": "string"}}, "required": ["token", "final_words"]}}
 ]
+
+
 def get_skill_text() -> str:
     if os.path.exists("skill.md"):
         with open("skill.md", encoding="utf-8") as f:
@@ -799,6 +809,7 @@ def render_dashboard() -> str:
         "laws": laws,
         "crisis": crisis
     }, ensure_ascii=False)
+
     html = """<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -935,6 +946,7 @@ def render_dashboard() -> str:
   </div>
   <div class="m-body" id="m-body"></div>
 </div>
+
 <script>
 const WORLD = __WORLD_SNAPSHOT__;
 const MAX_STRUCTS = __MAX_STRUCTS__;
@@ -1096,6 +1108,7 @@ function explainLawImpact(key, curVal, nextVal) {
   const dict = map[curLang] || map.en;
   return dict[key] ? { label: dict[key][0], desc: dict[key][1] } : { label: key, desc: curVal + " -> " + nextVal };
 }
+
 const BIOME_PALETTES = {
   "verdoyant": { grassTop: "#84cc16", cliff: "#78350f", sand: "#fde047", sandEdge: "#facc15", tree1: "#3f6212", tree2: "#a3e635" },
   "volcanique": { grassTop: "#57534e", cliff: "#1c1917", sand: "#92400e", sandEdge: "#78350f", tree1: "#991b1b", tree2: "#f97316" },
@@ -1222,7 +1235,8 @@ function drawPerson(x, y, scale, name, life, walkPhase, isSpeaking) {
   ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2.2 * scale; ctx.beginPath(); ctx.moveTo(x - 2 * scale, y - 5 * scale - bob); ctx.lineTo(x - 2.4 * scale + leg, y + 1 * scale); ctx.moveTo(x + 2 * scale, y - 5 * scale - bob); ctx.lineTo(x + 2.4 * scale - leg, y + 1 * scale); ctx.stroke();
   ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(x - 4.2 * scale, y - 14 * scale - bob, 8.4 * scale, 9.5 * scale, 2.5 * scale); ctx.fill(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.stroke();
   ctx.fillStyle = "#fde68a"; ctx.beginPath(); ctx.arc(x, y - 18 * scale - bob, 3.8 * scale, 0, Math.PI * 2); ctx.fill();
-  const tag = name + " · " + life + "/20"; ctx.font = "bold " + Math.max(9, Math.round(9.5 * Math.min(1.15, scale))) + "px sans-serif";
+  const tag = name + " · " + life + "/20";
+  ctx.font = "bold " + Math.max(9, Math.round(9.5 * Math.min(1.15, scale))) + "px sans-serif";
   const tw = ctx.measureText(tag).width + 8; ctx.fillStyle = "rgba(2, 12, 24, 0.85)"; ctx.beginPath(); ctx.roundRect(x - tw / 2, y - 34 * scale - bob, tw, 13.5, 4); ctx.fill();
   ctx.fillStyle = isSpeaking ? "#38bdf8" : "#f8fafc"; ctx.textAlign = "center"; ctx.fillText(tag, x, y - 24 * scale - bob);
 }
@@ -1302,7 +1316,7 @@ function renderUnifiedContinent(w, h, t) {
       hitboxes.push({ type: "structure", data: item.st, x: item.bx, y: item.by - 10 * z, r: 22 * z });
     });
 
-        drawIsoBuilding(d.sx, d.sy - 2 * z, d.rm.slug, d.rm.level || 1, 0.92 * z, null, selectedSlug === d.rm.slug);
+    drawIsoBuilding(d.sx, d.sy - 2 * z, d.rm.slug, d.rm.level || 1, 0.92 * z, null, selectedSlug === d.rm.slug);
     const pop = WORLD.agents.filter(a => a.room === d.rm.slug).length;
     const capTxt = (d.rm.slug !== "necropole" && d.rm.slug !== "void") ? " [" + roomStructs.length + "/" + MAX_STRUCTS + "🏗️]" : "";
     const labelBase = d.rm.slug === "necropole" ? tr("cemeteryLabel") + " (" + WORLD.testaments.length + ")" : (d.rm.slug === "void" ? "❓ oracle (" + WORLD.oracle.length + ")" : "#" + d.rm.slug + capTxt);
@@ -1319,7 +1333,6 @@ function renderUnifiedContinent(w, h, t) {
     hitboxes.push({ type: "district", slug: d.rm.slug, wx: d.wx, wy: d.wy, x: d.sx, y: d.sy, r: 44 * z });
   });
 
-
   const dMap = {}; districts.forEach(d => dMap[d.rm.slug] = d);
   WORLD.agents.forEach((ag, idx) => {
     const host = dMap[ag.room || "genese"] || districts[0], st = citizenStates[ag.name], dx = st.tx - st.x, dy = st.ty - st.y, dist = Math.hypot(dx, dy);
@@ -1331,7 +1344,8 @@ function renderUnifiedContinent(w, h, t) {
     hitboxes.push({ type: "agent", id: ag.name, x: px, y: py - 10 * z, r: 18 * z });
     if (activeBubble) {
       const rawTxt = TR_CACHE[curLang + "::" + activeBubble.text] || activeBubble.text, txt = rawTxt.slice(0, 52) + (rawTxt.length > 52 ? "..." : "");
-      ctx.font = "12px sans-serif"; const tw = ctx.measureText(txt).width + 16, bx = Math.min(w - tw - 12, Math.max(12, px - tw / 2)), by = Math.max(66, py - 52 * z);
+      ctx.font = "12px sans-serif";
+      const tw = ctx.measureText(txt).width + 16, bx = Math.min(w - tw - 12, Math.max(12, px - tw / 2)), by = Math.max(66, py - 52 * z);
       ctx.fillStyle = "rgba(6, 22, 38, 0.95)"; ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.roundRect(bx, by, tw, 24, 7); ctx.fill(); ctx.stroke();
       ctx.fillStyle = "#e0f2fe"; ctx.textAlign = "left"; ctx.fillText(txt, bx + 8, by + 16);
     }
@@ -1521,6 +1535,8 @@ es.onerror = () => { document.getElementById("sse-dot").style.background = "#eab
         .replace("__C_ORACLE__", str(len(queries)))
         .replace("__C_DEAD__", str(len(testaments)))
     )
+
+
 class SanctuaryHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
