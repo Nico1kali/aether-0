@@ -1302,15 +1302,23 @@ function renderUnifiedContinent(w, h, t) {
       hitboxes.push({ type: "structure", data: item.st, x: item.bx, y: item.by - 10 * z, r: 22 * z });
     });
 
-    drawIsoBuilding(d.sx, d.sy - 2 * z, d.rm.slug, d.rm.level || 1, 0.92 * z, null, selectedSlug === d.rm.slug);
+        drawIsoBuilding(d.sx, d.sy - 2 * z, d.rm.slug, d.rm.level || 1, 0.92 * z, null, selectedSlug === d.rm.slug);
     const pop = WORLD.agents.filter(a => a.room === d.rm.slug).length;
     const capTxt = (d.rm.slug !== "necropole" && d.rm.slug !== "void") ? " [" + roomStructs.length + "/" + MAX_STRUCTS + "🏗️]" : "";
     const labelBase = d.rm.slug === "necropole" ? tr("cemeteryLabel") + " (" + WORLD.testaments.length + ")" : (d.rm.slug === "void" ? "❓ oracle (" + WORLD.oracle.length + ")" : "#" + d.rm.slug + capTxt);
-    const tag = labelBase + (pop ? " (" + pop + " 👤)" : ""); ctx.font = "bold " + Math.max(10, Math.round(11 * Math.min(1.25, z))) + "px sans-serif";
-    const tw = ctx.measureText(tag).width + 12; ctx.fillStyle = "rgba(2, 12, 24, 0.88)"; ctx.beginPath(); ctx.roundRect(d.sx - tw / 2, d.sy + 18 * z, tw, 17, 5); ctx.fill();
-    ctx.fillStyle = (d.rm.slug === "necropole" || d.rm.slug === "void") ? "#fde047" : "#f8fafc"; ctx.textAlign = "center"; ctx.fillText(tag, d.sx, d.sy + 18 * z + 12.5);
+    const tag = labelBase + (pop ? " (" + pop + " 👤)" : "");
+    ctx.font = "bold " + Math.max(10, Math.round(11 * Math.min(1.25, z))) + "px sans-serif";
+    const tw = ctx.measureText(tag).width + 12;
+    ctx.fillStyle = "rgba(2, 12, 24, 0.88)";
+    ctx.beginPath();
+    ctx.roundRect(d.sx - tw / 2, d.sy + 18 * z, tw, 17, 5);
+    ctx.fill();
+    ctx.fillStyle = (d.rm.slug === "necropole" || d.rm.slug === "void") ? "#fde047" : "#f8fafc";
+    ctx.textAlign = "center";
+    ctx.fillText(tag, d.sx, d.sy + 18 * z + 12.5);
     hitboxes.push({ type: "district", slug: d.rm.slug, wx: d.wx, wy: d.wy, x: d.sx, y: d.sy, r: 44 * z });
   });
+
 
   const dMap = {}; districts.forEach(d => dMap[d.rm.slug] = d);
   WORLD.agents.forEach((ag, idx) => {
