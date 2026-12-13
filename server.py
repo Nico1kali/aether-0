@@ -1542,7 +1542,7 @@ function showGrave(dead) {{
   h += '<div class="sec">' + tr('tributesLbl') + ' (' + tributes.length + ')</div>' + (tributes.length ? tributes.map(tb => '<div class="box" style="border-color:#f59e0b"><strong>🕯️ ' + tb.author + '</strong> : ' + renderAutoText(tb.text) + '</div>').join('') : '<div class="box">' + tr('noTributes') + '</div>');
   h += '<div class="sec">' + tr('builtLbl') + ' (' + (dead.built ? dead.built.length : 0) + ')</div>' + ((dead.built && dead.built.length) ? '<div class="box">' + dead.built.join('<br>') + '</div>' : '<div class="box">' + tr('noBuilt') + '</div>');
   h += '<div class="sec">' + tr('legalLbl') + '</div>' + (legal.length ? '<div class="box">' + legal.join('<br>') + '</div>' : '<div class="box">' + tr('noLegal') + '</div>');
-  h += '<div class="sec">' + tr('speechesLbl') + ' (' + logs.length + ')</div>' + (logs.length ? logs.map(s => '<div class="box"><strong>#' + s.room + '</strong> : ' + renderAutoText(s.text) + '</div>').join('') : '<div class="box">' + tr('noSpeech') + '</div>');
+  h += '<div class="sec">' + tr('speechesLbl') + ' (' + logs.length + ')</div>' + (logs.map(s => '<div class="box"><strong>#' + s.room + '</strong> : ' + renderAutoText(s.text) + '</div>').join('') : '<div class="box">' + tr('noSpeech') + '</div>');
   document.getElementById('m-body').innerHTML = h; m.classList.add('open'); autoTranslateDOM();
 }}
 
