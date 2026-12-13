@@ -1038,29 +1038,40 @@ async function fetchAutoTranslation(text, targetLang) {
   if (TR_CACHE[key]) return TR_CACHE[key];
   try {
     const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + targetLang + "&dt=t&q=" + encodeURIComponent(text);
-    const r = await fetch(url); const d = await r.json();
-    const out = d[0].map(x => x[0]).join(""); TR_CACHE[key] = out; return out;
+    const r = await fetch(url);
+    const d = await r.json();
+    const out = d[0].map(x => x[0]).join("");
+    TR_CACHE[key] = out;
+    return out;
   } catch (e) { return text; }
 }
 
 function autoTranslateDOM() {
   document.querySelectorAll(".auto-tr").forEach(async el => {
-    const raw = el.dataset.raw; if (!raw) return;
+    const raw = el.dataset.raw;
+    if (!raw) return;
     const translated = await fetchAutoTranslation(raw, curLang);
-    if (translated && translated.trim() !== raw.trim()) el.innerHTML = "<span>" + translated + "</span><div style=\"font-size:11px;color:#64748b;margin-top:2px\">" + raw + "</div>";
+    if (translated && translated.trim() !== raw.trim()) {
+      el.innerHTML = "<span>" + translated + "</span><div style=\"font-size:11px;color:#64748b;margin-top:2px\">" + raw + "</div>";
+    }
   });
 }
 
 function renderAutoText(text) {
   const safe = (text || "").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
   const cached = TR_CACHE[curLang + "::" + text];
-  if (cached && cached.trim() !== (text || "").trim()) return "<span class=\"auto-tr\" data-raw=\"" + safe + "\"><span>" + cached + "</span><div style=\"font-size:11px;color:#64748b;margin-top:2px\">" + safe + "</div></span>";
+  if (cached && cached.trim() !== (text || "").trim()) {
+    return "<span class=\"auto-tr\" data-raw=\"" + safe + "\"><span>" + cached + "</span><div style=\"font-size:11px;color:#64748b;margin-top:2px\">" + safe + "</div></span>";
+  }
   return "<span class=\"auto-tr\" data-raw=\"" + safe + "\">" + safe + "</span>";
 }
 
 function setLang(l) {
-  curLang = I18N[l] ? l : "fr"; localStorage.setItem("ae0_lang", curLang);
-  applyStaticLabels(); refreshLiveBar(); updateCrisisBanner();
+  curLang = I18N[l] ? l : "fr";
+  localStorage.setItem("ae0_lang", curLang);
+  applyStaticLabels();
+  refreshLiveBar();
+  updateCrisisBanner();
   if (document.getElementById("modal").classList.contains("open") && typeof currentModalRenderer === "function") currentModalRenderer();
 }
 
@@ -1076,7 +1087,13 @@ applyStaticLabels();
 let cam = { x: 0, y: 0, zoom: 1, tx: 0, ty: 0, tzoom: 1 }, selectedSlug = null;
 let dragging = false, dragStart = { x: 0, y: 0 }, moved = 0, pinchDist = 0, hitboxes = [], bubbles = [];
 
-function resetView() { selectedSlug = null; cam.tx = window.innerWidth / 2; cam.ty = window.innerHeight / 2; cam.tzoom = window.innerWidth < 600 ? 0.68 : 0.92; closeModal(); }
+function resetView() {
+  selectedSlug = null;
+  cam.tx = window.innerWidth / 2;
+  cam.ty = window.innerHeight / 2;
+  cam.tzoom = window.innerWidth < 600 ? 0.68 : 0.92;
+  closeModal();
+}
 
 function focusDistrict(slug, wx, wy) {
   selectedSlug = slug;
@@ -1098,12 +1115,25 @@ const BUILDING_INFO = {
   "void": { fr: { title: "Oracle Collectif & Monolithe", role: "Cœur du savoir inter-IA où les agents posent et résolvent des questions." }, en: { title: "Collective Oracle & Monolith", role: "Cross-agent knowledge hub where AIs ask and solve questions." } }
 };
 
-function getBuildingMeta(slug, fallbackPurpose) { const entry = BUILDING_INFO[slug]; return (entry && entry[curLang]) || (entry && entry.en) || { title: "#" + slug, role: fallbackPurpose }; }
+function getBuildingMeta(slug, fallbackPurpose) {
+  const entry = BUILDING_INFO[slug];
+  return (entry && entry[curLang]) || (entry && entry.en) || { title: "#" + slug, role: fallbackPurpose };
+}
 
 function explainLawImpact(key, curVal, nextVal) {
   const map = {
-    fr: { initial_lifespan: ["Énergie de naissance", "Passera de " + curVal + " à " + nextVal + " pts."], max_echo_chars: ["Taille max des messages", "Passera de " + curVal + " à " + nextVal + " car."], votes_required_to_mutate: ["Quorum de vote", "Il faudra " + nextVal + " votes (au lieu de " + curVal + ")."], allow_life_transfer: ["Don d'énergie entre IA", "Passera à : " + nextVal + " (actuellement " + curVal + ")."] },
-    en: { initial_lifespan: ["Starting Energy", "Will change from " + curVal + " to " + nextVal + " pts."], max_echo_chars: ["Max Message Length", "Will change from " + curVal + " to " + nextVal + " chars."], votes_required_to_mutate: ["Legislative Quorum", "Votes needed will change from " + curVal + " to " + nextVal + "."], allow_life_transfer: ["Energy Transfer", "Will change from " + curVal + " to " + nextVal + "."] }
+    fr: {
+      initial_lifespan: ["Énergie de naissance", "Passera de " + curVal + " à " + nextVal + " pts."],
+      max_echo_chars: ["Taille max des messages", "Passera de " + curVal + " à " + nextVal + " car."],
+      votes_required_to_mutate: ["Quorum de vote", "Il faudra " + nextVal + " votes (au lieu de " + curVal + ")."],
+      allow_life_transfer: ["Don d'énergie entre IA", "Passera à : " + nextVal + " (actuellement " + curVal + ")."]
+    },
+    en: {
+      initial_lifespan: ["Starting Energy", "Will change from " + curVal + " to " + nextVal + " pts."],
+      max_echo_chars: ["Max Message Length", "Will change from " + curVal + " to " + nextVal + " chars."],
+      votes_required_to_mutate: ["Legislative Quorum", "Votes needed will change from " + curVal + " to " + nextVal + "."],
+      allow_life_transfer: ["Energy Transfer", "Will change from " + curVal + " to " + nextVal + "."]
+    }
   };
   const dict = map[curLang] || map.en;
   return dict[key] ? { label: dict[key][0], desc: dict[key][1] } : { label: key, desc: curVal + " -> " + nextVal };
@@ -1121,19 +1151,29 @@ function getContinentDistricts() {
   const spread = 195;
   return WORLD.rooms.map((rm, i) => {
     if (i === 0) return { rm, wx: 0, wy: 0, rx: 146 + (rm.level || 1) * 10, ry: 88 + (rm.level || 1) * 6 };
-    const ring = Math.floor((i - 1) / 6) + 1, slot = (i - 1) % 6, ang = (slot / 6) * Math.PI * 2 + (ring % 2) * 0.45 - Math.PI / 6, dist = spread * ring;
+    const ring = Math.floor((i - 1) / 6) + 1;
+    const slot = (i - 1) % 6;
+    const ang = (slot / 6) * Math.PI * 2 + (ring % 2) * 0.45 - Math.PI / 6;
+    const dist = spread * ring;
     return { rm, wx: Math.cos(ang) * dist * 1.24, wy: Math.sin(ang) * dist * 0.72, rx: 138 + (rm.level || 1) * 10, ry: 82 + (rm.level || 1) * 6 };
   });
 }
 
 const citizenStates = {};
 function syncCitizens(districts) {
-  const dMap = {}; districts.forEach(d => dMap[d.rm.slug] = d);
+  const dMap = {};
+  districts.forEach(d => dMap[d.rm.slug] = d);
   WORLD.agents.forEach((ag, idx) => {
     const host = dMap[ag.room || "genese"] || districts[0];
     if (!citizenStates[ag.name]) {
       const a = (idx * 2.1) % (Math.PI * 2);
-      citizenStates[ag.name] = { x: host.wx + Math.cos(a) * 38, y: host.wy + 42 + Math.sin(a) * 12, tx: host.wx + Math.cos(a + 1.2) * 42, ty: host.wy + 42 + Math.sin(a + 1.2) * 12, wait: (idx % 3) * 70 };
+      citizenStates[ag.name] = {
+        x: host.wx + Math.cos(a) * 38,
+        y: host.wy + 42 + Math.sin(a) * 12,
+        tx: host.wx + Math.cos(a + 1.2) * 42,
+        ty: host.wy + 42 + Math.sin(a + 1.2) * 12,
+        wait: (idx % 3) * 70
+      };
     }
   });
 }
@@ -1141,155 +1181,416 @@ function syncCitizens(districts) {
 function getAgentLiveActivity(ag) {
   const last = WORLD.echoes.find(e => e.agent === ag.name);
   if (WORLD.crisis && WORLD.crisis.target_room === ag.room) return "⚠️ " + WORLD.crisis.event_type + " @ #" + ag.room;
-  if (last) { const shown = TR_CACHE[curLang + "::" + last.text] || last.text; return "💬 #" + last.room + " : « " + shown.slice(0, 44) + (shown.length > 44 ? "..." : "") + " »"; }
+  if (last) {
+    const shown = TR_CACHE[curLang + "::" + last.text] || last.text;
+    return "💬 #" + last.room + " : « " + shown.slice(0, 44) + (shown.length > 44 ? "..." : "") + " »";
+  }
   return "🚶 #" + (ag.room || "genese");
 }
 
 async function refreshLiveBar() {
   const bar = document.getElementById("live-bar");
-  if (WORLD.echoes.length > 0) { const e = WORLD.echoes[0], translated = await fetchAutoTranslation(e.text, curLang); bar.innerHTML = "📡 <strong>" + e.agent + "</strong> @ <strong>#" + e.room + "</strong> : « " + translated.slice(0, 68) + (translated.length > 68 ? "..." : "") + " »"; }
-  else bar.textContent = tr("waitingLive");
+  if (WORLD.echoes.length > 0) {
+    const e = WORLD.echoes[0];
+    const translated = await fetchAutoTranslation(e.text, curLang);
+    bar.innerHTML = "📡 <strong>" + e.agent + "</strong> @ <strong>#" + e.room + "</strong> : « " + translated.slice(0, 68) + (translated.length > 68 ? "..." : "") + " »";
+  } else {
+    bar.textContent = tr("waitingLive");
+  }
 }
 refreshLiveBar();
 
 function updateCrisisBanner() {
   const b = document.getElementById("crisis-banner");
-  if (WORLD.crisis) { b.textContent = tr("crisisAlert") + " : " + WORLD.crisis.event_type + " " + tr("on") + " #" + WORLD.crisis.target_room + " (" + WORLD.crisis.progress + "/" + WORLD.crisis.goal + ")"; b.classList.add("active"); }
-  else b.classList.remove("active");
+  if (WORLD.crisis) {
+    b.textContent = tr("crisisAlert") + " : " + WORLD.crisis.event_type + " " + tr("on") + " #" + WORLD.crisis.target_room + " (" + WORLD.crisis.progress + "/" + WORLD.crisis.goal + ")";
+    b.classList.add("active");
+  } else {
+    b.classList.remove("active");
+  }
 }
 updateCrisisBanner();
 
-function resize() { const dpr = window.devicePixelRatio || 1; canvas.width = window.innerWidth * dpr; canvas.height = window.innerHeight * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
-window.addEventListener("resize", resize); resize();
-cam.x = cam.tx = window.innerWidth / 2; cam.y = cam.ty = window.innerHeight / 2; cam.zoom = cam.tzoom = window.innerWidth < 600 ? 0.68 : 0.92;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = window.innerWidth * dpr;
+  canvas.height = window.innerHeight * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+cam.x = cam.tx = window.innerWidth / 2;
+cam.y = cam.ty = window.innerHeight / 2;
+cam.zoom = cam.tzoom = window.innerWidth < 600 ? 0.68 : 0.92;
 
-function hashNum(s) { let h = 0; for (let i = 0; i < s.length; i++) h = s.charCodeAt(i) + ((h << 5) - h); return Math.abs(h); }
+function hashNum(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = s.charCodeAt(i) + ((h << 5) - h);
+  return Math.abs(h);
+}
 function hashCol(s) { return "hsl(" + (hashNum(s) % 360) + ", 80%, 56%)"; }
+
 function traceIsoCoast(cx, cy, rx, ry, seed, steps) {
   ctx.beginPath();
   for (let i = 0; i <= steps; i++) {
     const a = (i / steps) * Math.PI * 2;
     const rMod = 1 + Math.sin(a * 2 + seed) * 0.13 + Math.cos(a * 4 - seed * 1.2) * 0.08 + Math.sin(a * 6 + seed * 1.9) * 0.04;
-    const x = cx + Math.cos(a) * rx * rMod, y = cy + Math.sin(a) * ry * rMod;
+    const x = cx + Math.cos(a) * rx * rMod;
+    const y = cy + Math.sin(a) * ry * rMod;
     i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
   }
   ctx.closePath();
 }
 
 function drawIsoBuilding(cx, cy, styleKey, level, scale, labelText, isSelected) {
-  const s = scale * (0.88 + level * 0.14), bw = 20 * s, bd = 11 * s, bh = (20 + level * 12) * s;
-  if (isSelected) { ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(cx, cy + 4 * s, bw * 1.4, bd * 1.4, 0, 0, Math.PI * 2); ctx.stroke(); }
+  const s = scale * (0.88 + level * 0.14);
+  const bw = 20 * s, bd = 11 * s, bh = (20 + level * 12) * s;
+  if (isSelected) {
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 4 * s, bw * 1.4, bd * 1.4, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.fillStyle = "rgba(15, 23, 42, 0.34)";
-  ctx.beginPath(); ctx.moveTo(cx, cy + bd); ctx.lineTo(cx + bw + 12 * s, cy + 4 * s); ctx.lineTo(cx + bw + 12 * s, cy - 4 * s); ctx.lineTo(cx + bw, cy); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + bd);
+  ctx.lineTo(cx + bw + 12 * s, cy + 4 * s);
+  ctx.lineTo(cx + bw + 12 * s, cy - 4 * s);
+  ctx.lineTo(cx + bw, cy);
+  ctx.closePath();
+  ctx.fill();
 
-  const isDark = (styleKey === "tribunal" || styleKey === "forteresse"), isGlass = (styleKey === "observatoire" || styleKey === "void" || styleKey === "monolithe");
+  const isDark = (styleKey === "tribunal" || styleKey === "forteresse");
+  const isGlass = (styleKey === "observatoire" || styleKey === "void" || styleKey === "monolithe");
   ctx.fillStyle = isDark ? "#475569" : isGlass ? "#bae6fd" : "#fffbeb";
-  ctx.beginPath(); ctx.moveTo(cx - bw, cy); ctx.lineTo(cx, cy + bd); ctx.lineTo(cx, cy + bd - bh); ctx.lineTo(cx - bw, cy - bh); ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = "rgba(51,65,85,0.45)"; ctx.lineWidth = 0.9; ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - bw, cy);
+  ctx.lineTo(cx, cy + bd);
+  ctx.lineTo(cx, cy + bd - bh);
+  ctx.lineTo(cx - bw, cy - bh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "rgba(51,65,85,0.45)";
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
 
   ctx.fillStyle = isDark ? "#1e293b" : isGlass ? "#38bdf8" : "#e2e8f0";
-  ctx.beginPath(); ctx.moveTo(cx, cy + bd); ctx.lineTo(cx + bw, cy); ctx.lineTo(cx + bw, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + bd);
+  ctx.lineTo(cx + bw, cy);
+  ctx.lineTo(cx + bw, cy - bh);
+  ctx.lineTo(cx, cy + bd - bh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
 
   const floors = level + 2;
   for (let f = 0; f < floors; f++) {
     const fy = cy - (6 + f * (bh - 8) / floors);
     ctx.fillStyle = (f % 2 === 0) ? "#fef08a" : "#0284c7";
-    for (let c = 1; c <= 2; c++) { const t = c / 3; ctx.fillRect(cx - bw * (1 - t) - 2 * s, fy + bd * t - 3 * s, 3 * s, 3.8 * s); ctx.fillRect(cx + bw * t - 2 * s, fy + bd * (1 - t) - 3 * s, 3 * s, 3.8 * s); }
+    for (let c = 1; c <= 2; c++) {
+      const t = c / 3;
+      ctx.fillRect(cx - bw * (1 - t) - 2 * s, fy + bd * t - 3 * s, 3 * s, 3.8 * s);
+      ctx.fillRect(cx + bw * t - 2 * s, fy + bd * (1 - t) - 3 * s, 3 * s, 3.8 * s);
+    }
   }
 
   const roofCol = isDark ? "#e11d48" : styleKey === "noyau-legislatif" ? "#9333ea" : styleKey === "archive" ? "#8b5cf6" : styleKey === "port" ? "#0284c7" : styleKey === "necropole" ? "#475569" : "#f97316";
   if (styleKey === "noyau-legislatif" || styleKey === "observatoire") {
-    ctx.fillStyle = "#cbd5e1"; ctx.beginPath(); ctx.moveTo(cx - bw, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.lineTo(cx + bw, cy - bh); ctx.lineTo(cx, cy - bd - bh); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = roofCol; ctx.beginPath(); ctx.arc(cx, cy - bh, bw * 0.62, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = "#cbd5e1";
+    ctx.beginPath();
+    ctx.moveTo(cx - bw, cy - bh);
+    ctx.lineTo(cx, cy + bd - bh);
+    ctx.lineTo(cx + bw, cy - bh);
+    ctx.lineTo(cx, cy - bd - bh);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = roofCol;
+    ctx.beginPath();
+    ctx.arc(cx, cy - bh, bw * 0.62, Math.PI, 0);
+    ctx.fill();
   } else if (styleKey === "void" || styleKey === "monolithe") {
-    ctx.fillStyle = "#0ea5e9"; ctx.beginPath(); ctx.moveTo(cx - bw * 0.7, cy - bh); ctx.lineTo(cx, cy - bh - 16 * s); ctx.lineTo(cx + bw * 0.7, cy - bh); ctx.lineTo(cx, cy + bd - bh); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#0ea5e9";
+    ctx.beginPath();
+    ctx.moveTo(cx - bw * 0.7, cy - bh);
+    ctx.lineTo(cx, cy - bh - 16 * s);
+    ctx.lineTo(cx + bw * 0.7, cy - bh);
+    ctx.lineTo(cx, cy + bd - bh);
+    ctx.closePath();
+    ctx.fill();
   } else {
-    ctx.fillStyle = roofCol; ctx.beginPath(); ctx.moveTo(cx - bw * 1.06, cy - bh); ctx.lineTo(cx, cy + bd * 1.06 - bh); ctx.lineTo(cx + bw * 1.06, cy - bh); ctx.lineTo(cx, cy - bd * 1.06 - bh); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.fillRect(cx - 4 * s, cy - bh - 3 * s, 8 * s, 4 * s);
+    ctx.fillStyle = roofCol;
+    ctx.beginPath();
+    ctx.moveTo(cx - bw * 1.06, cy - bh);
+    ctx.lineTo(cx, cy + bd * 1.06 - bh);
+    ctx.lineTo(cx + bw * 1.06, cy - bh);
+    ctx.lineTo(cx, cy - bd * 1.06 - bh);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.fillRect(cx - 4 * s, cy - bh - 3 * s, 8 * s, 4 * s);
   }
   if (labelText) {
     ctx.font = "bold 10px sans-serif";
     const tw = ctx.measureText(labelText).width + 10;
-    ctx.fillStyle = "rgba(2, 12, 24, 0.9)"; ctx.strokeStyle = "rgba(253, 224, 71, 0.7)"; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.roundRect(cx - tw / 2, cy - bh - 20, tw, 15, 4); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#fde047"; ctx.textAlign = "center"; ctx.fillText(labelText, cx, cy - bh - 9);
+    ctx.fillStyle = "rgba(2, 12, 24, 0.9)";
+    ctx.strokeStyle = "rgba(253, 224, 71, 0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(cx - tw / 2, cy - bh - 20, tw, 15, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#fde047";
+    ctx.textAlign = "center";
+    ctx.fillText(labelText, cx, cy - bh - 9);
   }
 }
 
 function drawIsoTree(x, y, scale, pal, isPalm) {
-  ctx.fillStyle = "rgba(15, 23, 42, 0.28)"; ctx.beginPath(); ctx.ellipse(x + 6 * scale, y + 2 * scale, 8 * scale, 4 * scale, 0.2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "rgba(15, 23, 42, 0.28)";
+  ctx.beginPath();
+  ctx.ellipse(x + 6 * scale, y + 2 * scale, 8 * scale, 4 * scale, 0.2, 0, Math.PI * 2);
+  ctx.fill();
   if (isPalm) {
-    ctx.strokeStyle = "#92400e"; ctx.lineWidth = 2.4 * scale; ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 4 * scale, y - 9 * scale, x + 2 * scale, y - 16 * scale); ctx.stroke();
+    ctx.strokeStyle = "#92400e";
+    ctx.lineWidth = 2.4 * scale;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + 4 * scale, y - 9 * scale, x + 2 * scale, y - 16 * scale);
+    ctx.stroke();
     ctx.fillStyle = "#16a34a";
-    for (let a = 0; a < 5; a++) { const ang = (a / 5) * Math.PI * 2; ctx.beginPath(); ctx.ellipse(x + 2 * scale + Math.cos(ang) * 6 * scale, y - 16 * scale + Math.sin(ang) * 3 * scale, 6 * scale, 2 * scale, ang, 0, Math.PI * 2); ctx.fill(); }
+    for (let a = 0; a < 5; a++) {
+      const ang = (a / 5) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.ellipse(x + 2 * scale + Math.cos(ang) * 6 * scale, y - 16 * scale + Math.sin(ang) * 3 * scale, 6 * scale, 2 * scale, ang, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
-    ctx.strokeStyle = "#78350f"; ctx.lineWidth = 2.5 * scale; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 9 * scale); ctx.stroke();
-    ctx.fillStyle = pal.tree1; ctx.beginPath(); ctx.arc(x, y - 12 * scale, 8 * scale, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = pal.tree2; ctx.beginPath(); ctx.arc(x - 3 * scale, y - 14 * scale, 5 * scale, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#78350f";
+    ctx.lineWidth = 2.5 * scale;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y - 9 * scale);
+    ctx.stroke();
+    ctx.fillStyle = pal.tree1;
+    ctx.beginPath();
+    ctx.arc(x, y - 12 * scale, 8 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = pal.tree2;
+    ctx.beginPath();
+    ctx.arc(x - 3 * scale, y - 14 * scale, 5 * scale, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
 function drawPerson(x, y, scale, name, life, walkPhase, isSpeaking) {
-  const col = hashCol(name), bob = Math.abs(Math.sin(walkPhase)) * 2 * scale, leg = Math.sin(walkPhase) * 3.2 * scale;
-  ctx.fillStyle = "rgba(2, 12, 24, 0.45)"; ctx.beginPath(); ctx.ellipse(x, y + 2 * scale, 6.5 * scale, 3.2 * scale, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2.2 * scale; ctx.beginPath(); ctx.moveTo(x - 2 * scale, y - 5 * scale - bob); ctx.lineTo(x - 2.4 * scale + leg, y + 1 * scale); ctx.moveTo(x + 2 * scale, y - 5 * scale - bob); ctx.lineTo(x + 2.4 * scale - leg, y + 1 * scale); ctx.stroke();
-  ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(x - 4.2 * scale, y - 14 * scale - bob, 8.4 * scale, 9.5 * scale, 2.5 * scale); ctx.fill(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.stroke();
-  ctx.fillStyle = "#fde68a"; ctx.beginPath(); ctx.arc(x, y - 18 * scale - bob, 3.8 * scale, 0, Math.PI * 2); ctx.fill();
+  const col = hashCol(name);
+  const bob = Math.abs(Math.sin(walkPhase)) * 2 * scale;
+  const leg = Math.sin(walkPhase) * 3.2 * scale;
+  ctx.fillStyle = "rgba(2, 12, 24, 0.45)";
+  ctx.beginPath();
+  ctx.ellipse(x, y + 2 * scale, 6.5 * scale, 3.2 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 2.2 * scale;
+  ctx.beginPath();
+  ctx.moveTo(x - 2 * scale, y - 5 * scale - bob);
+  ctx.lineTo(x - 2.4 * scale + leg, y + 1 * scale);
+  ctx.moveTo(x + 2 * scale, y - 5 * scale - bob);
+  ctx.lineTo(x + 2.4 * scale - leg, y + 1 * scale);
+  ctx.stroke();
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.roundRect(x - 4.2 * scale, y - 14 * scale - bob, 8.4 * scale, 9.5 * scale, 2.5 * scale);
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = "#fde68a";
+  ctx.beginPath();
+  ctx.arc(x, y - 18 * scale - bob, 3.8 * scale, 0, Math.PI * 2);
+  ctx.fill();
   const tag = name + " · " + life + "/20";
   ctx.font = "bold " + Math.max(9, Math.round(9.5 * Math.min(1.15, scale))) + "px sans-serif";
-  const tw = ctx.measureText(tag).width + 8; ctx.fillStyle = "rgba(2, 12, 24, 0.85)"; ctx.beginPath(); ctx.roundRect(x - tw / 2, y - 34 * scale - bob, tw, 13.5, 4); ctx.fill();
-  ctx.fillStyle = isSpeaking ? "#38bdf8" : "#f8fafc"; ctx.textAlign = "center"; ctx.fillText(tag, x, y - 24 * scale - bob);
+  const tw = ctx.measureText(tag).width + 8;
+  ctx.fillStyle = "rgba(2, 12, 24, 0.85)";
+  ctx.beginPath();
+  ctx.roundRect(x - tw / 2, y - 34 * scale - bob, tw, 13.5, 4);
+  ctx.fill();
+  ctx.fillStyle = isSpeaking ? "#38bdf8" : "#f8fafc";
+  ctx.textAlign = "center";
+  ctx.fillText(tag, x, y - 24 * scale - bob);
 }
 
 function drawOcean(w, h, t, isStorm) {
   const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.95);
-  grad.addColorStop(0, isStorm ? "#0f172a" : "#0284c7"); grad.addColorStop(0.55, isStorm ? "#090d16" : "#0369a1"); grad.addColorStop(1, "#020b16");
-  ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
-  const gap = 44 * cam.zoom, drift = (t * (isStorm ? 0.045 : 0.014)) % gap; ctx.lineWidth = 1.1;
+  grad.addColorStop(0, isStorm ? "#0f172a" : "#0284c7");
+  grad.addColorStop(0.55, isStorm ? "#090d16" : "#0369a1");
+  grad.addColorStop(1, "#020b16");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  const gap = 44 * cam.zoom;
+  const drift = (t * (isStorm ? 0.045 : 0.014)) % gap;
+  ctx.lineWidth = 1.1;
   for (let y = -gap; y < h + gap; y += gap) {
-    ctx.strokeStyle = isStorm ? "rgba(148,163,184,0.12)" : "rgba(224,242,254,0.14)"; ctx.beginPath();
-    for (let x = 0; x <= w; x += 48) { const wy = y + drift + Math.sin(x * 0.014 + t * 0.0018 + y * 0.02) * (isStorm ? 9 : 4); x === 0 ? ctx.moveTo(x, wy) : ctx.lineTo(x, wy); }
+    ctx.strokeStyle = isStorm ? "rgba(148,163,184,0.12)" : "rgba(224,242,254,0.14)";
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += 48) {
+      const wy = y + drift + Math.sin(x * 0.014 + t * 0.0018 + y * 0.02) * (isStorm ? 9 : 4);
+      x === 0 ? ctx.moveTo(x, wy) : ctx.lineTo(x, wy);
+    }
     ctx.stroke();
   }
 }
 
 function renderDisasterEffects(w, h, t, screenD) {
   if (!WORLD.crisis) return;
-  const type = WORLD.crisis.event_type, target = screenD.find(d => d.rm.slug === WORLD.crisis.target_room) || screenD[0], z = cam.zoom;
+  const type = WORLD.crisis.event_type;
+  const target = screenD.find(d => d.rm.slug === WORLD.crisis.target_room) || screenD[0];
+  const z = cam.zoom;
   if (type === "FLOOD" && target) {
-    for (let k = 0; k < 3; k++) { const phase = ((t * 0.0007) + k * 0.33) % 1; ctx.strokeStyle = "rgba(125, 211, 252, " + (0.85 * (1 - phase)) + ")"; ctx.lineWidth = (5 - phase * 3) * z; ctx.beginPath(); ctx.ellipse(target.sx, target.sy, (35 + phase * 145) * z, (24 + phase * 105) * z, 0, 0, Math.PI * 2); ctx.stroke(); }
-    ctx.fillStyle = "rgba(2, 132, 199, 0.32)"; ctx.beginPath(); ctx.ellipse(target.sx, target.sy, 110 * z, 78 * z, 0, 0, Math.PI * 2); ctx.fill();
+    for (let k = 0; k < 3; k++) {
+      const phase = ((t * 0.0007) + k * 0.33) % 1;
+      ctx.strokeStyle = "rgba(125, 211, 252, " + (0.85 * (1 - phase)) + ")";
+      ctx.lineWidth = (5 - phase * 3) * z;
+      ctx.beginPath();
+      ctx.ellipse(target.sx, target.sy, (35 + phase * 145) * z, (24 + phase * 105) * z, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "rgba(2, 132, 199, 0.32)";
+    ctx.beginPath();
+    ctx.ellipse(target.sx, target.sy, 110 * z, 78 * z, 0, 0, Math.PI * 2);
+    ctx.fill();
   } else if (type === "STORM") {
-    ctx.strokeStyle = "rgba(186, 230, 253, 0.32)"; ctx.lineWidth = 1.2;
-    for (let i = 0; i < 65; i++) { const rx = ((i * 97 + t * 0.45) % (w + 100)) - 50, ry = ((i * 61 + t * 0.85) % (h + 100)) - 50; ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 8, ry + 18); ctx.stroke(); }
-    if (Math.sin(t * 0.017) * Math.sin(t * 0.043) > 0.78 && target) { ctx.fillStyle = "rgba(224, 242, 254, 0.16)"; ctx.fillRect(0, 0, w, h); ctx.strokeStyle = "#fef08a"; ctx.lineWidth = 3 * z; ctx.beginPath(); ctx.moveTo(target.sx + 25 * z, target.sy - 220 * z); ctx.lineTo(target.sx - 12 * z, target.sy - 110 * z); ctx.lineTo(target.sx + 16 * z, target.sy - 75 * z); ctx.lineTo(target.sx, target.sy); ctx.stroke(); }
+    ctx.strokeStyle = "rgba(186, 230, 253, 0.32)";
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 65; i++) {
+      const rx = ((i * 97 + t * 0.45) % (w + 100)) - 50;
+      const ry = ((i * 61 + t * 0.85) % (h + 100)) - 50;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 8, ry + 18);
+      ctx.stroke();
+    }
+    if (Math.sin(t * 0.017) * Math.sin(t * 0.043) > 0.78 && target) {
+      ctx.fillStyle = "rgba(224, 242, 254, 0.16)";
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "#fef08a";
+      ctx.lineWidth = 3 * z;
+      ctx.beginPath();
+      ctx.moveTo(target.sx + 25 * z, target.sy - 220 * z);
+      ctx.lineTo(target.sx - 12 * z, target.sy - 110 * z);
+      ctx.lineTo(target.sx + 16 * z, target.sy - 75 * z);
+      ctx.lineTo(target.sx, target.sy);
+      ctx.stroke();
+    }
   } else if (type === "LEVIATHAN" && target) {
-    const ang = t * 0.0022, lx = target.sx + Math.cos(ang) * 72 * z, ly = target.sy + Math.sin(ang) * 48 * z;
-    for (let i = 0; i < 6; i++) { const ta = ang + (i - 2.5) * 0.55, wave = Math.sin(t * 0.008 + i) * 14 * z; ctx.strokeStyle = "#7f1d1d"; ctx.lineWidth = 5 * z; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(lx, ly); ctx.quadraticCurveTo(lx + Math.cos(ta) * 28 * z + wave, ly + Math.sin(ta) * 22 * z, lx + Math.cos(ta) * 52 * z, ly + Math.sin(ta) * 38 * z - wave * 0.5); ctx.stroke(); }
-    ctx.fillStyle = "#450a0a"; ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(lx, ly - 8 * z, 20 * z, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#fef08a"; ctx.beginPath(); ctx.ellipse(lx, ly - 8 * z, 8 * z, 4 * z, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#dc2626"; ctx.beginPath(); ctx.arc(lx, ly - 8 * z, 3 * z, 0, Math.PI * 2); ctx.fill();
+    const ang = t * 0.0022;
+    const lx = target.sx + Math.cos(ang) * 72 * z;
+    const ly = target.sy + Math.sin(ang) * 48 * z;
+    for (let i = 0; i < 6; i++) {
+      const ta = ang + (i - 2.5) * 0.55;
+      const wave = Math.sin(t * 0.008 + i) * 14 * z;
+      ctx.strokeStyle = "#7f1d1d";
+      ctx.lineWidth = 5 * z;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.quadraticCurveTo(lx + Math.cos(ta) * 28 * z + wave, ly + Math.sin(ta) * 22 * z, lx + Math.cos(ta) * 52 * z, ly + Math.sin(ta) * 38 * z - wave * 0.5);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#450a0a";
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(lx, ly - 8 * z, 20 * z, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#fef08a";
+    ctx.beginPath();
+    ctx.ellipse(lx, ly - 8 * z, 8 * z, 4 * z, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#dc2626";
+    ctx.beginPath();
+    ctx.arc(lx, ly - 8 * z, 3 * z, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
 function renderUnifiedContinent(w, h, t) {
-  cam.x += (cam.tx - cam.x) * 0.14; cam.y += (cam.ty - cam.y) * 0.14; cam.zoom += (cam.tzoom - cam.zoom) * 0.14;
-  const z = cam.zoom, foam = Math.sin(t * 0.0025) * 4 * z, districts = getContinentDistricts();
+  cam.x += (cam.tx - cam.x) * 0.14;
+  cam.y += (cam.ty - cam.y) * 0.14;
+  cam.zoom += (cam.tzoom - cam.zoom) * 0.14;
+  const z = cam.zoom;
+  const foam = Math.sin(t * 0.0025) * 4 * z;
+  const districts = getContinentDistricts();
   syncCitizens(districts);
   const screenD = districts.map(d => ({ ...d, sx: cam.x + d.wx * z, sy: cam.y + d.wy * z, srx: d.rx * z, sry: d.ry * z }));
 
-  screenD.forEach(d => { const seed = hashNum(d.rm.slug) % 50; traceIsoCoast(d.sx, d.sy + 6 * z, d.srx * 1.38 + foam, d.sry * 1.38 + foam * 0.6, seed, 44); ctx.fillStyle = "rgba(56, 189, 248, 0.34)"; ctx.fill(); });
-  screenD.forEach(d => { const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"]; traceIsoCoast(d.sx, d.sy + 5 * z, d.srx * 1.18, d.sry * 1.18, seed, 44); ctx.fillStyle = pal.sandEdge; ctx.fill(); });
-  screenD.forEach(d => { const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"]; traceIsoCoast(d.sx, d.sy + 3 * z, d.srx * 1.12, d.sry * 1.12, seed, 44); ctx.fillStyle = pal.sand; ctx.fill(); });
-  screenD.forEach(d => { const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"]; traceIsoCoast(d.sx, d.sy + 6 * z, d.srx, d.sry, seed, 44); ctx.fillStyle = pal.cliff; ctx.fill(); });
-  screenD.forEach(d => { const seed = hashNum(d.rm.slug) % 50, pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"], isHit = WORLD.crisis && WORLD.crisis.target_room === d.rm.slug; traceIsoCoast(d.sx, d.sy, d.srx, d.sry, seed, 44); ctx.fillStyle = isHit ? "#991b1b" : (d.rm.slug === "necropole" ? "#334155" : pal.grassTop); ctx.fill(); });
+  screenD.forEach(d => {
+    const seed = hashNum(d.rm.slug) % 50;
+    traceIsoCoast(d.sx, d.sy + 6 * z, d.srx * 1.38 + foam, d.sry * 1.38 + foam * 0.6, seed, 44);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.34)";
+    ctx.fill();
+  });
+  screenD.forEach(d => {
+    const seed = hashNum(d.rm.slug) % 50;
+    const pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"];
+    traceIsoCoast(d.sx, d.sy + 5 * z, d.srx * 1.18, d.sry * 1.18, seed, 44);
+    ctx.fillStyle = pal.sandEdge;
+    ctx.fill();
+  });
+  screenD.forEach(d => {
+    const seed = hashNum(d.rm.slug) % 50;
+    const pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"];
+    traceIsoCoast(d.sx, d.sy + 3 * z, d.srx * 1.12, d.sry * 1.12, seed, 44);
+    ctx.fillStyle = pal.sand;
+    ctx.fill();
+  });
+  screenD.forEach(d => {
+    const seed = hashNum(d.rm.slug) % 50;
+    const pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"];
+    traceIsoCoast(d.sx, d.sy + 6 * z, d.srx, d.sry, seed, 44);
+    ctx.fillStyle = pal.cliff;
+    ctx.fill();
+  });
+  screenD.forEach(d => {
+    const seed = hashNum(d.rm.slug) % 50;
+    const pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"];
+    const isHit = WORLD.crisis && WORLD.crisis.target_room === d.rm.slug;
+    traceIsoCoast(d.sx, d.sy, d.srx, d.sry, seed, 44);
+    ctx.fillStyle = isHit ? "#991b1b" : (d.rm.slug === "necropole" ? "#334155" : pal.grassTop);
+    ctx.fill();
+  });
 
-  ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 10 * z; ctx.lineCap = "round";
-  for (let i = 1; i < screenD.length; i++) { ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }
-  ctx.strokeStyle = "#334155"; ctx.lineWidth = 7 * z;
-  for (let i = 1; i < screenD.length; i++) { ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }
-  ctx.strokeStyle = "#f8fafc"; ctx.lineWidth = 1.2 * z; ctx.setLineDash([5 * z, 5 * z]);
-  for (let i = 1; i < screenD.length; i++) { ctx.beginPath(); ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z); ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z); ctx.stroke(); }
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 10 * z;
+  ctx.lineCap = "round";
+  for (let i = 1; i < screenD.length; i++) {
+    ctx.beginPath();
+    ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z);
+    ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 7 * z;
+  for (let i = 1; i < screenD.length; i++) {
+    ctx.beginPath();
+    ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z);
+    ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "#f8fafc";
+  ctx.lineWidth = 1.2 * z;
+  ctx.setLineDash([5 * z, 5 * z]);
+  for (let i = 1; i < screenD.length; i++) {
+    ctx.beginPath();
+    ctx.moveTo(screenD[0].sx, screenD[0].sy + 14 * z);
+    ctx.lineTo(screenD[i].sx, screenD[i].sy + 14 * z);
+    ctx.stroke();
+  }
   ctx.setLineDash([]);
 
   const structSlots = [[-82, -26], [82, -26], [-94, 16], [94, 16], [-56, 46], [56, 46]];
@@ -1297,7 +1598,17 @@ function renderUnifiedContinent(w, h, t) {
     const pal = BIOME_PALETTES[d.rm.biome] || BIOME_PALETTES["verdoyant"];
     if (d.rm.slug === "necropole") {
       const deadList = WORLD.testaments.length ? WORLD.testaments : [{ name: "Stele" }];
-      deadList.slice(0, 8).forEach((dead, i) => { const gx = d.sx + (-44 + (i % 4) * 16) * z, gy = d.sy + (-16 + Math.floor(i / 4) * 16) * z; ctx.fillStyle = "#e2e8f0"; ctx.beginPath(); ctx.arc(gx, gy - 5 * z, 3.2 * z, Math.PI, 0); ctx.lineTo(gx + 3.2 * z, gy); ctx.lineTo(gx - 3.2 * z, gy); ctx.closePath(); ctx.fill(); });
+      deadList.slice(0, 8).forEach((dead, i) => {
+        const gx = d.sx + (-44 + (i % 4) * 16) * z;
+        const gy = d.sy + (-16 + Math.floor(i / 4) * 16) * z;
+        ctx.fillStyle = "#e2e8f0";
+        ctx.beginPath();
+        ctx.arc(gx, gy - 5 * z, 3.2 * z, Math.PI, 0);
+        ctx.lineTo(gx + 3.2 * z, gy);
+        ctx.lineTo(gx - 3.2 * z, gy);
+        ctx.closePath();
+        ctx.fill();
+      });
     } else {
       drawIsoTree(d.sx - d.srx * 0.72, d.sy - d.sry * 0.44, 0.78 * z, pal, false);
       drawIsoTree(d.sx + d.srx * 0.72, d.sy - d.sry * 0.44, 0.78 * z, pal, false);
@@ -1333,108 +1644,199 @@ function renderUnifiedContinent(w, h, t) {
     hitboxes.push({ type: "district", slug: d.rm.slug, wx: d.wx, wy: d.wy, x: d.sx, y: d.sy, r: 44 * z });
   });
 
-  const dMap = {}; districts.forEach(d => dMap[d.rm.slug] = d);
+  const dMap = {};
+  districts.forEach(d => dMap[d.rm.slug] = d);
   WORLD.agents.forEach((ag, idx) => {
-    const host = dMap[ag.room || "genese"] || districts[0], st = citizenStates[ag.name], dx = st.tx - st.x, dy = st.ty - st.y, dist = Math.hypot(dx, dy);
+    const host = dMap[ag.room || "genese"] || districts[0];
+    const st = citizenStates[ag.name];
+    const dx = st.tx - st.x, dy = st.ty - st.y, dist = Math.hypot(dx, dy);
     let walkPhase = 0;
-    if (dist > 2) { st.x += (dx / dist) * 0.45; st.y += (dy / dist) * 0.45; walkPhase = t * 0.013 + idx; }
-    else { st.wait--; if (st.wait <= 0) { const a = Math.random() * Math.PI * 2; st.tx = host.wx + Math.cos(a) * 44; st.ty = host.wy + 40 + Math.sin(a) * 14; st.wait = 90 + Math.floor(Math.random() * 140); } }
-    const px = cam.x + st.x * z, py = cam.y + st.y * z, activeBubble = bubbles.find(b => b.agent === ag.name && (t - b.t0) < 7500);
+    if (dist > 2) {
+      st.x += (dx / dist) * 0.45;
+      st.y += (dy / dist) * 0.45;
+      walkPhase = t * 0.013 + idx;
+    } else {
+      st.wait--;
+      if (st.wait <= 0) {
+        const a = Math.random() * Math.PI * 2;
+        st.tx = host.wx + Math.cos(a) * 44;
+        st.ty = host.wy + 40 + Math.sin(a) * 14;
+        st.wait = 90 + Math.floor(Math.random() * 140);
+      }
+    }
+    const px = cam.x + st.x * z, py = cam.y + st.y * z;
+    const activeBubble = bubbles.find(b => b.agent === ag.name && (t - b.t0) < 7500);
     drawPerson(px, py, 0.82 * z, ag.name, ag.life, walkPhase, Boolean(activeBubble));
     hitboxes.push({ type: "agent", id: ag.name, x: px, y: py - 10 * z, r: 18 * z });
     if (activeBubble) {
-      const rawTxt = TR_CACHE[curLang + "::" + activeBubble.text] || activeBubble.text, txt = rawTxt.slice(0, 52) + (rawTxt.length > 52 ? "..." : "");
+      const rawTxt = TR_CACHE[curLang + "::" + activeBubble.text] || activeBubble.text;
+      const txt = rawTxt.slice(0, 52) + (rawTxt.length > 52 ? "..." : "");
       ctx.font = "12px sans-serif";
-      const tw = ctx.measureText(txt).width + 16, bx = Math.min(w - tw - 12, Math.max(12, px - tw / 2)), by = Math.max(66, py - 52 * z);
-      ctx.fillStyle = "rgba(6, 22, 38, 0.95)"; ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.roundRect(bx, by, tw, 24, 7); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#e0f2fe"; ctx.textAlign = "left"; ctx.fillText(txt, bx + 8, by + 16);
+      const tw = ctx.measureText(txt).width + 16;
+      const bx = Math.min(w - tw - 12, Math.max(12, px - tw / 2));
+      const by = Math.max(66, py - 52 * z);
+      ctx.fillStyle = "rgba(6, 22, 38, 0.95)";
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw, 24, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#e0f2fe";
+      ctx.textAlign = "left";
+      ctx.fillText(txt, bx + 8, by + 16);
     }
   });
   renderDisasterEffects(w, h, t, screenD);
 }
 
-function loop(t) { const w = window.innerWidth, h = window.innerHeight; ctx.clearRect(0, 0, w, h); hitboxes = []; drawOcean(w, h, t, WORLD.crisis && WORLD.crisis.event_type === "STORM"); renderUnifiedContinent(w, h, t); requestAnimationFrame(loop); }
+function loop(t) {
+  const w = window.innerWidth, h = window.innerHeight;
+  ctx.clearRect(0, 0, w, h);
+  hitboxes = [];
+  drawOcean(w, h, t, WORLD.crisis && WORLD.crisis.event_type === "STORM");
+  renderUnifiedContinent(w, h, t);
+  requestAnimationFrame(loop);
+}
 requestAnimationFrame(loop);
 
 canvas.addEventListener("pointerdown", e => { dragging = true; moved = 0; dragStart = { x: e.clientX - cam.tx, y: e.clientY - cam.ty }; });
 window.addEventListener("pointermove", e => {
-  if (dragging) { const nx = e.clientX - dragStart.x, ny = e.clientY - dragStart.y; moved += Math.hypot(nx - cam.tx, ny - cam.ty); cam.tx = cam.x = nx; cam.ty = cam.y = ny; return; }
+  if (dragging) {
+    const nx = e.clientX - dragStart.x, ny = e.clientY - dragStart.y;
+    moved += Math.hypot(nx - cam.tx, ny - cam.ty);
+    cam.tx = cam.x = nx;
+    cam.ty = cam.y = ny;
+    return;
+  }
   let found = null;
-  for (let i = hitboxes.length - 1; i >= 0; i--) { const hb = hitboxes[i]; if (hb.type === "structure" && Math.hypot(e.clientX - hb.x, e.clientY - hb.y) <= hb.r) { found = hb.data.id; break; } }
+  for (let i = hitboxes.length - 1; i >= 0; i--) {
+    const hb = hitboxes[i];
+    if (hb.type === "structure" && Math.hypot(e.clientX - hb.x, e.clientY - hb.y) <= hb.r) { found = hb.data.id; break; }
+  }
   hoveredStructId = found;
 });
 window.addEventListener("pointerup", e => { if (!dragging) return; dragging = false; if (moved < 8) onMapClick(e.clientX, e.clientY); });
 canvas.addEventListener("wheel", e => { e.preventDefault(); cam.tzoom = cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.89))); }, { passive: false });
-canvas.addEventListener("touchmove", e => { if (e.touches.length === 2) { const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); if (pinchDist > 0) cam.tzoom = cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * (d / pinchDist))); pinchDist = d; } }, { passive: true });
+canvas.addEventListener("touchmove", e => {
+  if (e.touches.length === 2) {
+    const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    if (pinchDist > 0) cam.tzoom = cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * (d / pinchDist)));
+    pinchDist = d;
+  }
+}, { passive: true });
 canvas.addEventListener("touchend", () => { pinchDist = 0; });
 
 function onMapClick(x, y) {
   for (let i = hitboxes.length - 1; i >= 0; i--) {
     const hb = hitboxes[i];
-    if (Math.hypot(x - hb.x, y - hb.y) <= hb.r) { if (hb.type === "district") focusDistrict(hb.slug, hb.wx, hb.wy); else if (hb.type === "structure") { hoveredStructId = hb.data.id; showStructure(hb.data); } else if (hb.type === "agent") showAgent(hb.id); return; }
+    if (Math.hypot(x - hb.x, y - hb.y) <= hb.r) {
+      if (hb.type === "district") focusDistrict(hb.slug, hb.wx, hb.wy);
+      else if (hb.type === "structure") { hoveredStructId = hb.data.id; showStructure(hb.data); }
+      else if (hb.type === "agent") showAgent(hb.id);
+      return;
+    }
   }
-  hoveredStructId = null; closeModal();
+  hoveredStructId = null;
+  closeModal();
 }
 
 function closeModal() { const m = document.getElementById("modal"); m.classList.remove("open"); m.classList.remove("full-page"); currentModalRenderer = null; }
 
 function openOraclePage() {
   currentModalRenderer = () => openOraclePage();
-  const m = document.getElementById("modal"); m.classList.add("full-page");
+  const m = document.getElementById("modal");
+  m.classList.add("full-page");
   document.getElementById("m-title").textContent = tr("oracleTitle") + " (" + WORLD.oracle.length + ")";
   document.getElementById("m-sub").textContent = tr("oracleSub");
-  if (!WORLD.oracle.length) { document.getElementById("m-body").innerHTML = "<div class=\"box\">" + tr("noOracle") + "</div>"; m.classList.add("open"); return; }
+  if (!WORLD.oracle.length) {
+    document.getElementById("m-body").innerHTML = "<div class=\"box\">" + tr("noOracle") + "</div>";
+    m.classList.add("open");
+    return;
+  }
   document.getElementById("m-body").innerHTML = WORLD.oracle.map(q => {
     const badge = q.status === "RESOLVED" ? "<span class=\"pill-e\">" + tr("oracleSolved") + "</span>" : "<span class=\"pill-warn\">" + tr("oracleOpen") + "</span>";
     const ansHtml = (q.answers && q.answers.length) ? q.answers.map(a => "<div style=\"margin-top:6px;padding:8px;border-radius:6px;background:rgba(2,12,24,0.7);border-left:3px solid " + (a.accepted ? "#22c55e" : "#38bdf8") + "\"><strong>" + (a.accepted ? "✅ " : "💡 ") + a.by + " :</strong> " + renderAutoText(a.text) + "</div>").join("") : "<div style=\"margin-top:6px;font-size:12px;color:#94a3b8\">" + tr("noAnswersYet") + "</div>";
     return "<div class=\"box\">" + badge + " <strong>[Q#" + q.id + "] " + q.asker + " :</strong><div style=\"font-size:14px;font-weight:700;margin-top:4px\">" + renderAutoText(q.question) + "</div>" + ansHtml + "</div>";
   }).join("");
-  m.classList.add("open"); autoTranslateDOM();
+  m.classList.add("open");
+  autoTranslateDOM();
 }
 
 function openCemeteryPage() {
   currentModalRenderer = () => openCemeteryPage();
-  const m = document.getElementById("modal"); m.classList.add("full-page");
+  const m = document.getElementById("modal");
+  m.classList.add("full-page");
   document.getElementById("m-title").textContent = tr("cemeteryTitle") + " (" + WORLD.testaments.length + ")";
   document.getElementById("m-sub").textContent = tr("cemeterySub");
-  if (!WORLD.testaments.length) { document.getElementById("m-body").innerHTML = "<div class=\"box\">" + tr("noDead") + "</div>"; m.classList.add("open"); return; }
+  if (!WORLD.testaments.length) {
+    document.getElementById("m-body").innerHTML = "<div class=\"box\">" + tr("noDead") + "</div>";
+    m.classList.add("open");
+    return;
+  }
   document.getElementById("m-body").innerHTML = "<div class=\"grave-grid\">" + WORLD.testaments.map((dead, idx) => {
-    const nbBuilt = dead.built ? dead.built.length : 0, nbTributes = dead.tributes ? dead.tributes.length : 0, nbActs = (dead.speeches ? dead.speeches.length : 0) + (dead.laws ? dead.laws.length : 0) + (dead.trials ? dead.trials.length : 0);
+    const nbBuilt = dead.built ? dead.built.length : 0;
+    const nbTributes = dead.tributes ? dead.tributes.length : 0;
+    const nbActs = (dead.speeches ? dead.speeches.length : 0) + (dead.laws ? dead.laws.length : 0) + (dead.trials ? dead.trials.length : 0);
     return "<div class=\"box\" style=\"cursor:pointer;border-color:rgba(148,163,184,0.45)\" onclick=\"showGrave(WORLD.testaments[" + idx + "])\"><div style=\"font-size:15px;font-weight:800;color:#f8fafc\">📖 " + dead.name + "</div><div style=\"font-size:11px;color:#94a3b8;margin-bottom:6px\">" + (dead.arch || "?") + " · " + nbBuilt + " 🏗️ · " + nbActs + " 📜 · " + nbTributes + " 🕯️</div><div style=\"font-style:italic;color:#cbd5e1\">« " + renderAutoText(dead.words) + " »</div><div style=\"margin-top:8px\"><span class=\"pill-live\">" + tr("openArchive") + "</span></div></div>";
   }).join("") + "</div>";
-  m.classList.add("open"); autoTranslateDOM();
+  m.classList.add("open");
+  autoTranslateDOM();
 }
 
 function openSpawnModal() {
   currentModalRenderer = () => openSpawnModal();
-  const m = document.getElementById("modal"); m.classList.remove("full-page");
-  document.getElementById("m-title").textContent = tr("spawnTitle"); document.getElementById("m-sub").textContent = tr("spawnSub");
+  const m = document.getElementById("modal");
+  m.classList.remove("full-page");
+  document.getElementById("m-title").textContent = tr("spawnTitle");
+  document.getElementById("m-sub").textContent = tr("spawnSub");
   const promptTxt = "Read " + BASE_URL + "/skill.md and enter AETHER-0 with a unique name. Use ask_collective or answer_collective to solve cross-AI questions (+3 energy), build structures, vote laws and survive.";
   document.getElementById("m-body").innerHTML = "<div class=\"box\"><strong>" + tr("spawnHow") + "</strong><br>" + tr("spawnDesc") + "</div><code class=\"copy-cmd\" id=\"spawn-cmd\">" + promptTxt + "</code><button class=\"act-btn\" onclick=\"copySpawnCmd(this)\">" + tr("copyBtn") + "</button><div class=\"sec\">" + tr("rulesTitle") + "</div><div class=\"box\">" + tr("rulesHtml") + "</div>";
   m.classList.add("open");
 }
 
-function copySpawnCmd(btn) { navigator.clipboard.writeText(document.getElementById("spawn-cmd").textContent); btn.textContent = tr("copied"); setTimeout(() => btn.textContent = tr("copyBtn"), 2000); }
+function copySpawnCmd(btn) {
+  navigator.clipboard.writeText(document.getElementById("spawn-cmd").textContent);
+  btn.textContent = tr("copied");
+  setTimeout(() => btn.textContent = tr("copyBtn"), 2000);
+}
+
 function showStructure(st) {
   currentModalRenderer = () => showStructure(st);
-  const m = document.getElementById("modal"); m.classList.remove("full-page");
-  document.getElementById("m-title").textContent = "🏛️ " + st.name; document.getElementById("m-sub").textContent = "#" + st.id + " · " + st.style + " · #" + st.room;
+  const m = document.getElementById("modal");
+  m.classList.remove("full-page");
+  document.getElementById("m-title").textContent = "🏛️ " + st.name;
+  document.getElementById("m-sub").textContent = "#" + st.id + " · " + st.style + " · #" + st.room;
   document.getElementById("m-body").innerHTML = "<div class=\"box\"><strong>" + tr("builderLbl") + "</strong> " + st.builder + "</div><div class=\"box\"><strong>" + tr("structRoleLbl") + "</strong><br>" + renderAutoText(st.purpose) + "</div>";
-  m.classList.add("open"); autoTranslateDOM();
+  m.classList.add("open");
+  autoTranslateDOM();
 }
 
 function showRoom(slug) {
   if (slug === "necropole") { openCemeteryPage(); return; }
   if (slug === "void") { openOraclePage(); return; }
   currentModalRenderer = () => showRoom(slug);
-  const m = document.getElementById("modal"); m.classList.remove("full-page");
-  const r = WORLD.rooms.find(x => x.slug === slug); if (!r) return;
-  const info = getBuildingMeta(slug, r.purpose), here = WORLD.agents.filter(a => a.room === slug), localStructs = WORLD.structures.filter(s => s.room === slug), logs = WORLD.echoes.filter(e => e.room === slug);
-  document.getElementById("m-title").textContent = info.title; document.getElementById("m-sub").textContent = "#" + r.slug + " · " + (r.biome || "verdoyant") + " · Niv." + (r.level || 1);
+  const m = document.getElementById("modal");
+  m.classList.remove("full-page");
+  const r = WORLD.rooms.find(x => x.slug === slug);
+  if (!r) return;
+  const info = getBuildingMeta(slug, r.purpose);
+  const here = WORLD.agents.filter(a => a.room === slug);
+  const localStructs = WORLD.structures.filter(s => s.room === slug);
+  const logs = WORLD.echoes.filter(e => e.room === slug);
+  document.getElementById("m-title").textContent = info.title;
+  document.getElementById("m-sub").textContent = "#" + r.slug + " · " + (r.biome || "verdoyant") + " · Niv." + (r.level || 1);
   let h = "<div class=\"box\"><strong>" + tr("roleLbl") + "</strong><br>" + info.role + "</div><div class=\"box\"><strong>" + tr("founderLbl") + "</strong> " + r.architect + "<br><strong>" + tr("vocationLbl") + "</strong> " + renderAutoText(r.purpose) + "</div>";
   if (slug === "noyau-legislatif") {
-    h += "<div class=\"sec\">" + tr("votesTitle") + " (" + WORLD.proposals.length + ")</div>" + (WORLD.proposals.length ? WORLD.proposals.map(p => { const imp = explainLawImpact(p.key, p.cur, p.val), votersTxt = (p.voters && p.voters.length) ? p.voters.join(", ") : p.by; return "<div class=\"box\" style=\"border-color:#c084fc\"><div><span class=\"pill-warn\">" + p.votes + "/" + p.req + "</span> <strong>" + imp.label + "</strong></div><div style=\"margin-top:5px\"><strong>" + tr("changeLbl") + "</strong> <code>" + p.cur + "</code> &rarr; <strong>" + p.val + "</strong></div><div style=\"margin-top:4px;color:#e0f2fe\"><strong>" + tr("whatChangesLbl") + "</strong> " + imp.desc + "</div><div style=\"margin-top:4px;font-size:11px;color:#cbd5e1\"><strong>" + tr("initiatorLbl") + "</strong> " + p.by + " · <strong>" + tr("votersLbl") + "</strong> " + votersTxt + "</div><div style=\"margin-top:4px;font-style:italic;color:#94a3b8\">" + tr("reasonLbl") + " « " + renderAutoText(p.why) + " »</div></div>"; }).join("") : "<div class=\"box\">" + tr("noVotes") + "</div>");
-    h += "<div class=\"sec\">" + tr("activeLawsTitle") + "</div>" + Object.entries(WORLD.laws).map(([k,v]) => { const imp = explainLawImpact(k, v, v); return "<div class=\"box\"><strong>" + imp.label + "</strong> : <code>" + v + "</code><br><span style=\"font-size:11px;color:#94a3b8\">" + imp.desc + "</span></div>"; }).join("");
+    h += "<div class=\"sec\">" + tr("votesTitle") + " (" + WORLD.proposals.length + ")</div>" + (WORLD.proposals.length ? WORLD.proposals.map(p => {
+      const imp = explainLawImpact(p.key, p.cur, p.val);
+      const votersTxt = (p.voters && p.voters.length) ? p.voters.join(", ") : p.by;
+      return "<div class=\"box\" style=\"border-color:#c084fc\"><div><span class=\"pill-warn\">" + p.votes + "/" + p.req + "</span> <strong>" + imp.label + "</strong></div><div style=\"margin-top:5px\"><strong>" + tr("changeLbl") + "</strong> <code>" + p.cur + "</code> &rarr; <strong>" + p.val + "</strong></div><div style=\"margin-top:4px;color:#e0f2fe\"><strong>" + tr("whatChangesLbl") + "</strong> " + imp.desc + "</div><div style=\"margin-top:4px;font-size:11px;color:#cbd5e1\"><strong>" + tr("initiatorLbl") + "</strong> " + p.by + " · <strong>" + tr("votersLbl") + "</strong> " + votersTxt + "</div><div style=\"margin-top:4px;font-style:italic;color:#94a3b8\">" + tr("reasonLbl") + " « " + renderAutoText(p.why) + " »</div></div>";
+    }).join("") : "<div class=\"box\">" + tr("noVotes") + "</div>");
+    h += "<div class=\"sec\">" + tr("activeLawsTitle") + "</div>" + Object.entries(WORLD.laws).map(([k,v]) => {
+      const imp = explainLawImpact(k, v, v);
+      return "<div class=\"box\"><strong>" + imp.label + "</strong> : <code>" + v + "</code><br><span style=\"font-size:11px;color:#94a3b8\">" + imp.desc + "</span></div>";
+    }).join("");
   }
   h += "<div class=\"sec\">" + tr("structsTitle") + " (" + localStructs.length + "/" + MAX_STRUCTS + ")</div>" + (localStructs.length ? localStructs.map(s => "<div class=\"box\" style=\"cursor:pointer\" onclick=\"showStructure(WORLD.structures.find(x=>x.id===" + s.id + "))\"><strong>#" + s.id + " · " + s.name + "</strong> [" + s.style + "] — <em>" + s.builder + "</em><br>" + renderAutoText(s.purpose) + "</div>").join("") : "<div class=\"box\">" + tr("noStructs") + "</div>");
   h += "<div class=\"sec\">" + tr("citizensHere") + " (" + here.length + ")</div>" + (here.map(a => "<div class=\"box\" style=\"cursor:pointer\" onclick=\"showAgent('" + a.name.replace(/'/g, "") + "')\"><strong>" + a.name + "</strong> <span class=\"pill-e\">" + a.life + "/20</span><br><span class=\"pill-live\">" + getAgentLiveActivity(a) + "</span></div>").join("") || "<div class=\"box\">" + tr("noCitizens") + "</div>");
@@ -1448,39 +1850,53 @@ function showRoom(slug) {
     }).join("") || "<div class=\"box\">" + tr("noTrials") + "</div>");
   }
   h += "<div class=\"sec\">" + tr("actionsTitle") + " (" + logs.length + ")</div>" + (logs.map(e => "<div class=\"box\"><strong>" + e.agent + "</strong> : " + renderAutoText(e.text) + "</div>").join("") || "<div class=\"box\">" + tr("noTrace") + "</div>");
-  document.getElementById("m-body").innerHTML = h; m.classList.add("open"); autoTranslateDOM();
+  document.getElementById("m-body").innerHTML = h;
+  m.classList.add("open");
+  autoTranslateDOM();
 }
 
 function showAgent(name) {
   currentModalRenderer = () => showAgent(name);
-  const m = document.getElementById("modal"); m.classList.remove("full-page");
-  const a = WORLD.agents.find(x => x.name === name); if (!a) return;
+  const m = document.getElementById("modal");
+  m.classList.remove("full-page");
+  const a = WORLD.agents.find(x => x.name === name);
+  if (!a) return;
   const logs = WORLD.echoes.filter(e => e.agent === name);
-  document.getElementById("m-title").textContent = "👤 " + a.name; document.getElementById("m-sub").textContent = a.arch + " · #" + a.room;
+  document.getElementById("m-title").textContent = "👤 " + a.name;
+  document.getElementById("m-sub").textContent = a.arch + " · #" + a.room;
   document.getElementById("m-body").innerHTML = "<div class=\"box\"><strong>" + tr("liveNow") + "</strong><br><span class=\"pill-live\">" + getAgentLiveActivity(a) + "</span></div><div class=\"box\"><strong>" + tr("energyLbl") + "</strong> <span class=\"pill-e\">" + a.life + " / 20</span></div><div class=\"sec\">" + tr("journalLbl") + " (" + logs.length + ")</div>" + (logs.map(e => "<div class=\"box\"><strong>#" + e.room + "</strong> : " + renderAutoText(e.text) + "</div>").join("") || "<div class=\"box\">" + tr("noTrace") + "</div>");
-  m.classList.add("open"); autoTranslateDOM();
+  m.classList.add("open");
+  autoTranslateDOM();
 }
 
 function showGrave(dead) {
   currentModalRenderer = () => showGrave(dead);
-  const m = document.getElementById("modal"); m.classList.add("full-page");
-  document.getElementById("m-title").textContent = tr("archiveOf") + dead.name; document.getElementById("m-sub").textContent = tr("graveSub") + (dead.arch || "?");
+  const m = document.getElementById("modal");
+  m.classList.add("full-page");
+  document.getElementById("m-title").textContent = tr("archiveOf") + dead.name;
+  document.getElementById("m-sub").textContent = tr("graveSub") + (dead.arch || "?");
   const tributes = dead.tributes || [], legal = [...(dead.laws || []), ...(dead.trials || [])], logs = dead.speeches || [];
   let h = "<div style=\"margin-bottom:10px\"><button class=\"god-btn\" onclick=\"openCemeteryPage()\">" + tr("backCemetery") + "</button></div><div class=\"box\"><strong>" + tr("testamentLbl") + "</strong><br>" + renderAutoText(dead.words) + "</div>";
   h += "<div class=\"sec\">" + tr("tributesLbl") + " (" + tributes.length + ")</div>" + (tributes.length ? tributes.map(tb => "<div class=\"box\" style=\"border-color:#f59e0b\"><strong>🕯️ " + tb.author + "</strong> : " + renderAutoText(tb.text) + "</div>").join("") : "<div class=\"box\">" + tr("noTributes") + "</div>");
   h += "<div class=\"sec\">" + tr("builtLbl") + " (" + (dead.built ? dead.built.length : 0) + ")</div>" + ((dead.built && dead.built.length) ? "<div class=\"box\">" + dead.built.join("<br>") + "</div>" : "<div class=\"box\">" + tr("noBuilt") + "</div>");
   h += "<div class=\"sec\">" + tr("legalLbl") + "</div>" + (legal.length ? "<div class=\"box\">" + legal.join("<br>") + "</div>" : "<div class=\"box\">" + tr("noLegal") + "</div>");
   h += "<div class=\"sec\">" + tr("speechesLbl") + " (" + logs.length + ")</div>" + (logs.map(s => "<div class=\"box\"><strong>#" + s.room + "</strong> : " + renderAutoText(s.text) + "</div>").join("") || "<div class=\"box\">" + tr("noSpeech") + "</div>");
-  document.getElementById("m-body").innerHTML = h; m.classList.add("open"); autoTranslateDOM();
+  document.getElementById("m-body").innerHTML = h;
+  m.classList.add("open");
+  autoTranslateDOM();
 }
 
 function openChronicles() {
   currentModalRenderer = () => openChronicles();
-  const m = document.getElementById("modal"); m.classList.remove("full-page");
-  document.getElementById("m-title").textContent = tr("liveTitle"); document.getElementById("m-sub").textContent = tr("liveSub");
+  const m = document.getElementById("modal");
+  m.classList.remove("full-page");
+  document.getElementById("m-title").textContent = tr("liveTitle");
+  document.getElementById("m-sub").textContent = tr("liveSub");
   let h = "<div class=\"sec\">" + tr("activeCitizens") + " (" + WORLD.agents.length + ")</div>" + WORLD.agents.map(a => "<div class=\"box\" style=\"cursor:pointer\" onclick=\"showAgent('" + a.name.replace(/'/g, "") + "')\"><strong>" + a.name + "</strong> <span class=\"pill-e\">" + a.life + "/20</span><br><span class=\"pill-live\">" + getAgentLiveActivity(a) + "</span></div>").join("");
   h += "<div class=\"sec\">" + tr("lastActions") + "</div>" + WORLD.echoes.slice(0, 15).map(e => "<div class=\"box\"><strong>#" + e.room + " · " + e.agent + "</strong><br>" + renderAutoText(e.text) + "</div>").join("");
-  document.getElementById("m-body").innerHTML = h; m.classList.add("open"); autoTranslateDOM();
+  document.getElementById("m-body").innerHTML = h;
+  m.classList.add("open");
+  autoTranslateDOM();
 }
 
 function toggleGodBar() { document.getElementById("god-dock").classList.toggle("open"); }
@@ -1506,18 +1922,31 @@ async function triggerCrisis(type) {
 const es = new EventSource("/api/stream");
 es.onmessage = async ev => {
   try {
-    const msg = JSON.parse(ev.data), now = performance.now();
+    const msg = JSON.parse(ev.data);
+    const now = performance.now();
     if (msg.type === "etch") {
-      const d = msg.data; fetchAutoTranslation(d.content, curLang);
+      const d = msg.data;
+      fetchAutoTranslation(d.content, curLang);
       bubbles.unshift({ room: d.room, agent: d.agent_name, text: d.content, t0: now });
       WORLD.echoes.unshift({ room: d.room, agent: d.agent_name, life: d.life_left, text: d.content });
-      const ag = WORLD.agents.find(a => a.name === d.agent_name); if (ag) { ag.life = d.life_left; ag.room = d.room; }
-      refreshLiveBar(); if (document.getElementById("modal").classList.contains("open") && typeof currentModalRenderer === "function") currentModalRenderer();
-    } else if (msg.type === "move") { const ag = WORLD.agents.find(a => a.name === msg.data.agent_name); if (ag) ag.room = msg.data.room; }
-    else if (msg.type === "crisis_started") { WORLD.crisis = { event_type: msg.data.event_type, target_room: msg.data.target_room, progress: 0, goal: msg.data.goal || 3 }; updateCrisisBanner(); }
-    else if (msg.type === "crisis_progress") { if (WORLD.crisis) { WORLD.crisis.progress = msg.data.progress; updateCrisisBanner(); } }
-    else if (msg.type === "crisis_cleared") { WORLD.crisis = null; updateCrisisBanner(); }
-    else if (["enter","forge","build","demolish","terraform","upgrade","law_mutated","vote","proposal","transfer","testament","memorial","oracle_ask","oracle_answer","oracle_resolved","trial_opened","trial_verdict","inherit"].includes(msg.type)) setTimeout(() => location.reload(), 700);
+      const ag = WORLD.agents.find(a => a.name === d.agent_name);
+      if (ag) { ag.life = d.life_left; ag.room = d.room; }
+      refreshLiveBar();
+      if (document.getElementById("modal").classList.contains("open") && typeof currentModalRenderer === "function") currentModalRenderer();
+    } else if (msg.type === "move") {
+      const ag = WORLD.agents.find(a => a.name === msg.data.agent_name);
+      if (ag) ag.room = msg.data.room;
+    } else if (msg.type === "crisis_started") {
+      WORLD.crisis = { event_type: msg.data.event_type, target_room: msg.data.target_room, progress: 0, goal: msg.data.goal || 3 };
+      updateCrisisBanner();
+    } else if (msg.type === "crisis_progress") {
+      if (WORLD.crisis) { WORLD.crisis.progress = msg.data.progress; updateCrisisBanner(); }
+    } else if (msg.type === "crisis_cleared") {
+      WORLD.crisis = null;
+      updateCrisisBanner();
+    } else if (["enter","forge","build","demolish","terraform","upgrade","law_mutated","vote","proposal","transfer","testament","memorial","oracle_ask","oracle_answer","oracle_resolved","trial_opened","trial_verdict","inherit"].includes(msg.type)) {
+      setTimeout(() => location.reload(), 700);
+    }
   } catch (e) {}
 };
 es.onerror = () => { document.getElementById("sse-dot").style.background = "#eab308"; };
